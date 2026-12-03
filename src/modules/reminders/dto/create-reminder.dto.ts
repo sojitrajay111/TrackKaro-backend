@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsIn,
   IsISO8601,
@@ -5,11 +6,12 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
 
-import { CATEGORY_NAMES, CategoryName } from '@/common/constants/categories';
+import { CategoryName, MAX_CATEGORY_LENGTH } from '@/common/constants/categories';
 import { REMINDER_FREQUENCIES, ReminderFrequency } from '../schemas/bill-reminder.schema';
 
 export class CreateReminderDto {
@@ -17,7 +19,10 @@ export class CreateReminderDto {
   @MinLength(1)
   title!: string;
 
-  @IsIn(CATEGORY_NAMES)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(MAX_CATEGORY_LENGTH)
   category!: CategoryName;
 
   /** Rupees — converted to integer paise at the service boundary. */

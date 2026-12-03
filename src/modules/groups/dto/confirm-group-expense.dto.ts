@@ -1,8 +1,12 @@
-import { IsIn } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsString, MaxLength, MinLength } from 'class-validator';
 
-import { CATEGORY_NAMES, CategoryName } from '@/common/constants/categories';
+import { CategoryName, MAX_CATEGORY_LENGTH } from '@/common/constants/categories';
 
 export class ConfirmGroupExpenseDto {
-  @IsIn(CATEGORY_NAMES)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(MAX_CATEGORY_LENGTH)
   category!: CategoryName;
 }

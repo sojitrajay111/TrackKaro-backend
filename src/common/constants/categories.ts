@@ -15,4 +15,7 @@ export const CATEGORY_NAMES = [
   'Other',
 ] as const;
 
-export type CategoryName = (typeof CATEGORY_NAMES)[number];
+export type BuiltInCategoryName = (typeof CATEGORY_NAMES)[number];
+export type CategoryName = BuiltInCategoryName | (string & {});
+
+export const MAX_CATEGORY_LENGTH = 32;

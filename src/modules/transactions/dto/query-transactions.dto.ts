@@ -1,12 +1,15 @@
-import { Type } from 'class-transformer';
-import { IsIn, IsISO8601, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { IsIn, IsISO8601, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
-import { CATEGORY_NAMES, CategoryName } from '@/common/constants/categories';
+import { CategoryName, MAX_CATEGORY_LENGTH } from '@/common/constants/categories';
 import { TRANSACTION_TYPES, TransactionType } from '../schemas/transaction.schema';
 
 export class QueryTransactionsDto {
   @IsOptional()
-  @IsIn(CATEGORY_NAMES)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(MAX_CATEGORY_LENGTH)
   category?: CategoryName;
 
   @IsOptional()

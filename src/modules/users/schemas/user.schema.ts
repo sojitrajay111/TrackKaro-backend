@@ -27,6 +27,19 @@ export class User {
     default: [],
   })
   fcmTokens!: FcmToken[];
+
+  /** User-defined custom spending categories synced across devices. */
+  @Prop({
+    type: [{ name: String, icon: String, color: String, _id: false }],
+    default: [],
+  })
+  customCategories!: CustomCategory[];
+}
+
+export interface CustomCategory {
+  name: string;
+  icon?: string;
+  color?: string;
 }
 
 export const PUSH_PLATFORMS = ['android', 'ios'] as const;

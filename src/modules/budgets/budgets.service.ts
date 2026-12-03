@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 
-import { CATEGORY_NAMES, CategoryName } from '@/common/constants/categories';
+import { CategoryName, MAX_CATEGORY_LENGTH } from '@/common/constants/categories';
 import { formatINR, toMajorUnits, toMinorUnits } from '@/common/money/money.util';
 import { NotificationsService } from '@/modules/notifications/notifications.service';
 import {
@@ -36,13 +36,14 @@ export class BudgetsService {
   }
 
   async upsert(userId: string, category: string, limitRupees: number): Promise<PublicBudget> {
-    if (!CATEGORY_NAMES.includes(category as CategoryName)) {
-      throw new BadRequestException(`Unknown category: ${category}`);
+    const cleanCategory = category.trim();
+    if (!cleanCategory || cleanCategory.length > MAX_CATEGORY_LENGTH) {
+      throw new BadRequestException(`Invalid category: ${category}`);
     }
 
     const doc = await this.budgetModel
       .findOneAndUpdate(
-        { userId, category },
+        { userId, category: cleanCategory },
         { limitMinor: toMinorUnits(limitRupees) },
         { upsert: true, new: true },
       )

@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
@@ -6,11 +7,12 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   MinLength,
 } from 'class-validator';
 
-import { CATEGORY_NAMES, CategoryName } from '@/common/constants/categories';
+import { CategoryName, MAX_CATEGORY_LENGTH } from '@/common/constants/categories';
 import { BILLING_CYCLES, BillingCycle } from '../schemas/subscription.schema';
 
 export class CreateSubscriptionDto {
@@ -18,7 +20,10 @@ export class CreateSubscriptionDto {
   @MinLength(1)
   name!: string;
 
-  @IsIn(CATEGORY_NAMES)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(MAX_CATEGORY_LENGTH)
   category!: CategoryName;
 
   /** Rupees — converted to integer paise at the service boundary. */
