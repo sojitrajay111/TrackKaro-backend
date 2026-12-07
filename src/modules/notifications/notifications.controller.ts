@@ -49,6 +49,11 @@ export class NotificationsController {
     return this.notificationsService.markRead(user.userId, id);
   }
 
+  @Delete(':id')
+  deleteOne(@CurrentUser() user: CurrentUserPayload, @Param('id', ParseObjectIdPipe) id: string) {
+    return this.notificationsService.deleteOne(user.userId, id);
+  }
+
   @Delete()
   clearAll(@CurrentUser() user: CurrentUserPayload) {
     return this.notificationsService.clearAll(user.userId);

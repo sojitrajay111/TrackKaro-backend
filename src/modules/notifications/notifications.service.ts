@@ -165,6 +165,12 @@ export class NotificationsService {
     await this.notificationModel.updateMany({ userId, read: false }, { read: true }).exec();
   }
 
+  async deleteOne(userId: string, id: string): Promise<{ success: boolean }> {
+    const doc = await this.notificationModel.findOneAndDelete({ _id: id, userId }).exec();
+    if (!doc) throw new NotFoundException('Notification not found');
+    return { success: true };
+  }
+
   async clearAll(userId: string): Promise<void> {
     await this.notificationModel.deleteMany({ userId }).exec();
   }
