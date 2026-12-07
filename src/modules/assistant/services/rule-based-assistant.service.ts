@@ -447,13 +447,15 @@ export class RuleBasedAssistantService {
     const subs = await this.subscriptionsService.findAll(userId);
     if (subs.length === 0) return { text: "You don't have any subscriptions tracked yet." };
 
-    const monthlyTotal = subs.reduce(
-      (acc, s) => acc + (s.billingCycle === 'Yearly' ? s.amount / 12 : s.amount),
-      0,
-    );
+    const subMonthly = (amount: number, cycle: string) =>
+      cycle === 'Yearly' ? amount / 12 : cycle === 'Quarterly' ? amount / 3 : amount;
+    const subAnnual = (amount: number, cycle: string) =>
+      cycle === 'Yearly' ? amount : cycle === 'Quarterly' ? amount * 4 : amount * 12;
+
+    const monthlyTotal = subs.reduce((acc, s) => acc + subMonthly(s.amount, s.billingCycle), 0);
     const redundant = subs.filter((s) => s.isRedundant);
     const redundantSavings = redundant.reduce(
-      (acc, s) => acc + (s.billingCycle === 'Yearly' ? s.amount : s.amount * 12),
+      (acc, s) => acc + subAnnual(s.amount, s.billingCycle),
       0,
     );
 
@@ -482,13 +484,15 @@ export class RuleBasedAssistantService {
       return "No redundant subscriptions detected right now — you're already lean! 🎉";
     }
 
+    const subMonthly = (amount: number, cycle: string) =>
+      cycle === 'Yearly' ? amount / 12 : cycle === 'Quarterly' ? amount / 3 : amount;
     const monthlySavings = redundant.reduce(
-      (acc, s) => acc + (s.billingCycle === 'Yearly' ? s.amount / 12 : s.amount),
+      (acc, s) => acc + subMonthly(s.amount, s.billingCycle),
       0,
     );
     const lines = redundant.map(
       (s) =>
-        `• Cancel ${s.name} (save ${formatINR(s.billingCycle === 'Yearly' ? s.amount / 12 : s.amount)}/mo)`,
+        `• Cancel ${s.name} (save ${formatINR(subMonthly(s.amount, s.billingCycle))}/mo)`,
     );
     return `💡 TrackKaro Recommendation Plan:\n${lines.join('\n')}\nTotal potential monthly saving: ${formatINR(monthlySavings)}`;
   }

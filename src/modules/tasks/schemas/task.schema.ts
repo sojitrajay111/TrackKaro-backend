@@ -9,6 +9,9 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const TASK_PRIORITIES = ['low', 'medium', 'high'] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
+export const TASK_SCOPES = ['personal', 'work', 'family'] as const;
+export type TaskScope = (typeof TASK_SCOPES)[number];
+
 @Schema({ timestamps: true })
 export class PlannerTask {
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: true, index: true })
@@ -31,6 +34,9 @@ export class PlannerTask {
 
   @Prop({ required: true, enum: TASK_PRIORITIES, default: 'medium' })
   priority!: TaskPriority;
+
+  @Prop({ enum: TASK_SCOPES, default: 'personal' })
+  scope?: TaskScope;
 
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'BillReminder' })
   linkedReminderId?: Types.ObjectId;

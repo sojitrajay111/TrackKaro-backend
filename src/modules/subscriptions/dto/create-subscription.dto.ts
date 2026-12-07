@@ -48,4 +48,15 @@ export class CreateSubscriptionDto {
   @IsOptional()
   @IsString()
   redundancyReason?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  autoPayMethod?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(30)
+  remindBeforeDays?: number;
 }

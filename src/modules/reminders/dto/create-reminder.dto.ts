@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsIn,
   IsISO8601,
   IsNumber,
@@ -43,4 +44,16 @@ export class CreateReminderDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsIn(['Personal', 'Work', 'Family'])
+  scope?: 'Personal' | 'Work' | 'Family';
+
+  @IsOptional()
+  @IsBoolean()
+  localAlert?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  autoRoll?: boolean;
 }

@@ -18,9 +18,29 @@ export interface PublicSubscription {
   icon: string;
   isRedundant?: boolean;
   redundancyReason?: string;
+  autoPayMethod?: string;
+  remindBeforeDays?: number;
 }
 
 const MONTHS_PER_YEAR = 12;
+
+const getAnnualCostMinor = (
+  amountMinor: number,
+  cycle: Subscription['billingCycle'],
+): number => {
+  if (cycle === 'Monthly') return amountMinor * 12;
+  if (cycle === 'Quarterly') return amountMinor * 4;
+  return amountMinor;
+};
+
+const getMonthlyEquivalentMinor = (
+  amountMinor: number,
+  cycle: Subscription['billingCycle'],
+): number => {
+  if (cycle === 'Yearly') return amountMinor / MONTHS_PER_YEAR;
+  if (cycle === 'Quarterly') return amountMinor / 3;
+  return amountMinor;
+};
 
 @Injectable()
 export class SubscriptionsService {
@@ -35,8 +55,7 @@ export class SubscriptionsService {
 
   async create(userId: string, dto: CreateSubscriptionDto): Promise<PublicSubscription> {
     const amountMinor = toMinorUnits(dto.amount);
-    const annualCostMinor =
-      dto.billingCycle === 'Monthly' ? amountMinor * MONTHS_PER_YEAR : amountMinor;
+    const annualCostMinor = getAnnualCostMinor(amountMinor, dto.billingCycle);
 
     const doc = await this.subscriptionModel.create({
       userId,
@@ -49,6 +68,8 @@ export class SubscriptionsService {
       icon: dto.icon,
       isRedundant: dto.isRedundant,
       redundancyReason: dto.redundancyReason,
+      autoPayMethod: dto.autoPayMethod ?? 'UPI AutoPay',
+      remindBeforeDays: dto.remindBeforeDays ?? 3,
     });
     return this.toPublic(doc);
   }
@@ -69,8 +90,7 @@ export class SubscriptionsService {
 
     const billingCycle = dto.billingCycle ?? existing.billingCycle;
     const amountMinor = dto.amount !== undefined ? toMinorUnits(dto.amount) : existing.amountMinor;
-    patch.annualCostMinor =
-      billingCycle === 'Monthly' ? amountMinor * MONTHS_PER_YEAR : amountMinor;
+    patch.annualCostMinor = getAnnualCostMinor(amountMinor, billingCycle);
 
     const doc = await this.subscriptionModel
       .findOneAndUpdate({ _id: id, userId }, patch, { new: true })
@@ -95,7 +115,7 @@ export class SubscriptionsService {
   async getMonthlyChangePercent(userId: string): Promise<number | null> {
     const docs = await this.subscriptionModel.find({ userId }).exec();
     const monthlyEquivalent = (sub: SubscriptionDocument) =>
-      sub.billingCycle === 'Yearly' ? sub.amountMinor / MONTHS_PER_YEAR : sub.amountMinor;
+      getMonthlyEquivalentMinor(sub.amountMinor, sub.billingCycle);
 
     const currentTotal = docs.reduce((acc, s) => acc + monthlyEquivalent(s), 0);
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -112,8 +132,7 @@ export class SubscriptionsService {
     const docs = await this.subscriptionModel.find({ userId }).exec();
     const redundant = this.withComputedRedundancy(docs).filter((s) => s.isRedundant);
     const minor = redundant.reduce(
-      (acc, sub) =>
-        acc + (sub.billingCycle === 'Yearly' ? sub.annualCost / MONTHS_PER_YEAR : sub.amount),
+      (acc, sub) => acc + sub.annualCost / MONTHS_PER_YEAR,
       0,
     );
     return Math.round(minor);
@@ -162,6 +181,8 @@ export class SubscriptionsService {
       icon: doc.icon,
       isRedundant: computed?.isRedundant ?? doc.isRedundant,
       redundancyReason: computed?.redundancyReason ?? doc.redundancyReason,
+      autoPayMethod: doc.autoPayMethod ?? 'UPI AutoPay',
+      remindBeforeDays: doc.remindBeforeDays ?? 3,
     };
   }
 }

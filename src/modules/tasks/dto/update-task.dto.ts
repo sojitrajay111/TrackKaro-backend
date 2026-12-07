@@ -1,6 +1,13 @@
-import { IsIn, IsISO8601, IsOptional, IsString, Matches, MinLength } from 'class-validator';
+import { IsIn, IsISO8601, IsOptional, IsString, Matches, MinLength, ValidateIf } from 'class-validator';
 
-import { TASK_PRIORITIES, TASK_STATUSES, TaskPriority, TaskStatus } from '../schemas/task.schema';
+import {
+  TASK_PRIORITIES,
+  TASK_SCOPES,
+  TASK_STATUSES,
+  TaskPriority,
+  TaskScope,
+  TaskStatus,
+} from '../schemas/task.schema';
 
 export class UpdateTaskDto {
   @IsOptional()
@@ -17,8 +24,9 @@ export class UpdateTaskDto {
   notes?: string;
 
   @IsOptional()
+  @ValidateIf((_, value) => value !== null)
   @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
-  dueTime?: string;
+  dueTime?: string | null;
 
   @IsOptional()
   @IsIn(TASK_STATUSES)
@@ -27,4 +35,8 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsIn(TASK_PRIORITIES)
   priority?: TaskPriority;
+
+  @IsOptional()
+  @IsIn(TASK_SCOPES)
+  scope?: TaskScope;
 }

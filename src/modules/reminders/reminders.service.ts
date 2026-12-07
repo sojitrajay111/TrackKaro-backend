@@ -28,6 +28,9 @@ export interface PublicReminder {
   frequency: BillReminder['frequency'];
   status: BillReminder['status'];
   notes?: string;
+  scope?: 'Personal' | 'Work' | 'Family';
+  localAlert?: boolean;
+  autoRoll?: boolean;
   /** Settled occurrences of a recurring bill, oldest first. */
   payments: PublicReminderPayment[];
 }
@@ -89,6 +92,9 @@ export class RemindersService {
       reminderDate: dto.reminderDate,
       frequency: dto.frequency,
       notes: dto.notes,
+      scope: dto.scope ?? 'Personal',
+      localAlert: dto.localAlert ?? true,
+      autoRoll: dto.autoRoll ?? true,
     });
     return this.toPublic(doc);
   }
@@ -107,7 +113,7 @@ export class RemindersService {
     if (amount !== undefined) doc.amountMinor = toMinorUnits(amount);
 
     if (status && status !== doc.status) {
-      if (status === 'paid' && doc.frequency !== 'One-time') {
+      if (status === 'paid' && doc.frequency !== 'One-time' && doc.autoRoll !== false) {
         this.rollForward(doc);
       } else {
         doc.status = status;
@@ -210,6 +216,9 @@ export class RemindersService {
       frequency: doc.frequency,
       status: doc.status,
       notes: doc.notes,
+      scope: (doc.scope as 'Personal' | 'Work' | 'Family') ?? 'Personal',
+      localAlert: doc.localAlert ?? true,
+      autoRoll: doc.autoRoll ?? true,
       payments: (doc.payments ?? []).map((p) => ({
         dueDate: p.dueDate,
         paidAt: p.paidAt.toISOString(),

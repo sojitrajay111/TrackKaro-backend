@@ -1,6 +1,6 @@
 import { IsIn, IsISO8601, IsOptional, IsString, Matches, MinLength } from 'class-validator';
 
-import { TASK_PRIORITIES, TaskPriority } from '../schemas/task.schema';
+import { TASK_PRIORITIES, TASK_SCOPES, TaskPriority, TaskScope } from '../schemas/task.schema';
 
 export class CreateTaskDto {
   @IsString()
@@ -21,4 +21,8 @@ export class CreateTaskDto {
   @IsOptional()
   @IsIn(TASK_PRIORITIES)
   priority?: TaskPriority;
+
+  @IsOptional()
+  @IsIn(TASK_SCOPES)
+  scope?: TaskScope;
 }

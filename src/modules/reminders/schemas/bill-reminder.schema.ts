@@ -59,6 +59,15 @@ export class BillReminder {
   @Prop()
   notes?: string;
 
+  @Prop({ default: 'Personal' })
+  scope?: string;
+
+  @Prop({ default: true })
+  localAlert?: boolean;
+
+  @Prop({ default: true })
+  autoRoll?: boolean;
+
   /** Set the moment status flips to 'paid' (and cleared if reverted to 'pending') so a real
    * on-time-payment rate can be computed later — dueDate/reminderDate alone can't tell us that. */
   @Prop()

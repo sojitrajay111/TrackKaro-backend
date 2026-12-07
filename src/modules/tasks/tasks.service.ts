@@ -14,6 +14,7 @@ export interface PublicTask {
   dueTime?: string;
   status: PlannerTask['status'];
   priority: PlannerTask['priority'];
+  scope: NonNullable<PlannerTask['scope']>;
 }
 
 @Injectable()
@@ -37,6 +38,7 @@ export class TasksService {
       notes: dto.notes?.trim(),
       dueTime: dto.dueTime,
       priority: dto.priority ?? 'medium',
+      scope: dto.scope ?? 'personal',
       status: 'todo',
     });
     return this.toPublic(doc);
@@ -47,6 +49,7 @@ export class TasksService {
     if (dto.dueDate !== undefined) patch.dueDate = dto.dueDate.slice(0, 10);
     if (dto.title !== undefined) patch.title = dto.title.trim();
     if (dto.notes !== undefined) patch.notes = dto.notes.trim() || undefined;
+    if (dto.dueTime === null) patch.dueTime = null;
 
     if (dto.status) {
       const existing = await this.taskModel.findOne({ _id: id, userId }).exec();
@@ -77,9 +80,10 @@ export class TasksService {
       title: doc.title,
       notes: doc.notes,
       dueDate: doc.dueDate,
-      dueTime: doc.dueTime,
+      dueTime: doc.dueTime ?? undefined,
       status: doc.status,
       priority: doc.priority,
+      scope: doc.scope ?? 'personal',
     };
   }
 }
