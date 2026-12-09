@@ -138,7 +138,13 @@ export class GroupsService {
     actorUserId: string,
     title: string,
     message: string,
+    /** Set when the notification is about one expense, so a tap opens that expense. */
+    expenseId?: string,
   ) {
+    const groupId = group._id.toString();
+    const target = expenseId
+      ? { entityType: 'groupExpense' as const, entityId: expenseId, groupId }
+      : { entityType: 'group' as const, entityId: groupId, groupId };
     const recipientUserIds = new Set<string>();
     if (group.userId.toString() !== actorUserId) {
       recipientUserIds.add(group.userId.toString());
@@ -154,7 +160,7 @@ export class GroupsService {
     await Promise.all(
       [...recipientUserIds].map((targetUserId) =>
         this.notificationsService
-          .create(targetUserId, { title, message, type: 'activity' })
+          .create(targetUserId, { title, message, type: 'activity', ...target })
           .catch(() => {}),
       ),
     );
@@ -445,6 +451,7 @@ export class GroupsService {
       userId,
       'Group Expense Added',
       `${dto.paidBy} added "${dto.title}" (₹${dto.totalAmount}) in ${group.name}`,
+      expense._id.toString(),
     );
 
     return this.toPublicExpense(expense);
@@ -594,6 +601,7 @@ export class GroupsService {
       userId,
       `Group Expense Updated: "${expense.title}"`,
       changeSummary,
+      expense._id.toString(),
     );
 
     return this.toPublicExpense(expense);

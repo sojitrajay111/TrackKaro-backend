@@ -291,6 +291,25 @@ export class MarketplaceDealsService {
     });
   }
 
+  /** The user's active price-drop alerts, newest first, as the same public deal shape
+   * `GET /deals/search` returns (so `alerted`/`targetPrice` are filled in). */
+  async listAlerts(userId: string): Promise<PublicMerchantDeal[]> {
+    const alerts = await this.dealAlertModel
+      .find({ userId: new Types.ObjectId(userId), enabled: true })
+      .sort({ updatedAt: -1 })
+      .exec();
+    if (alerts.length === 0) return [];
+
+    const offers = await this.offerModel
+      .find({ _id: { $in: alerts.map((a) => a.merchantOfferId) } })
+      .exec();
+    const offerById = new Map(offers.map((o) => [o._id.toString(), o]));
+    const ordered = alerts
+      .map((a) => offerById.get(a.merchantOfferId.toString()))
+      .filter((o): o is MerchantOfferDocument => Boolean(o));
+    return this.toPublicMerchantDeals(ordered, userId);
+  }
+
   async setAlert(
     userId: string,
     offerId: string,

@@ -72,6 +72,8 @@ export class DealsService implements OnModuleInit, OnModuleDestroy {
           title: `🔔 Price Drop: ${deal.platform}`,
           message: `${deal.title} is now available at ${formatINR(toMajorUnits(deal.finalPriceMinor))}! Below your target price of ${formatINR(toMajorUnits(deal.targetPriceMinor))}.`,
           type: 'price_drop',
+          entityType: 'deal',
+          entityId: deal._id.toString(),
         });
         dropsFound++;
       }
@@ -180,6 +182,8 @@ export class DealsService implements OnModuleInit, OnModuleDestroy {
       title: `🔔 Price Drop: ${deal.platform}`,
       message: `${deal.title} dropped to ${formatINR(toMajorUnits(newFinalMinor))}! Below your target price.`,
       type: 'price_drop',
+      entityType: 'deal',
+      entityId: deal._id.toString(),
     });
 
     return this.toPublic(deal);

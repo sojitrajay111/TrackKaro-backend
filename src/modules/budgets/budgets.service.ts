@@ -92,6 +92,8 @@ export class BudgetsService {
         title: `🚨 ${category} Budget Exceeded!`,
         message: `You spent ${formatINR(toMajorUnits(totalSpentMinor))} of your ${formatINR(toMajorUnits(budget.limitMinor))} limit.`,
         type: 'insight',
+        entityType: 'budget',
+        entityId: category,
       });
       budget.lastAlertedMonth = currentMonth;
       budget.lastAlertedLevel = 'exceeded';
@@ -107,6 +109,8 @@ export class BudgetsService {
         title: `⚠️ ${category} Budget Alert`,
         message: `${category} is at ${Math.round(ratio * 100)}% of limit (${formatINR(toMajorUnits(budget.limitMinor - totalSpentMinor))} left).`,
         type: 'insight',
+        entityType: 'budget',
+        entityId: category,
       });
       budget.lastAlertedMonth = currentMonth;
       budget.lastAlertedLevel = 'near';

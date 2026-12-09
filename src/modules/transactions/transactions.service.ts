@@ -74,6 +74,8 @@ export class TransactionsService {
         title: doc.type === 'income' ? 'Income Added' : 'Expense Added',
         message: `${doc.type === 'income' ? 'Received' : 'Spent'} ₹${toMajorUnits(doc.amountMinor)} for "${doc.title}"`,
         type: 'activity',
+        entityType: 'transaction',
+        entityId: doc._id.toString(),
       })
       .catch(() => {});
 
@@ -173,6 +175,8 @@ export class TransactionsService {
         title: `Personal Expense Updated: "${existing.title}"`,
         message: changeSummary,
         type: 'activity',
+        entityType: 'transaction',
+        entityId: existing._id.toString(),
       })
       .catch(() => {});
 
@@ -227,6 +231,8 @@ export class TransactionsService {
         title: `Personal Expense Deleted: "${title}"`,
         message: `Deleted "${title}":\n• Previous Amount: ₹${amount}\n• Category: ${category}\n• Date: ${date}`,
         type: 'activity',
+        // No id: the transaction is gone, so the app opens the Activity list.
+        entityType: 'transaction',
       })
       .catch(() => {});
   }

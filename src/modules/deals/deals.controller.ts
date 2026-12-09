@@ -58,6 +58,13 @@ export class DealsController {
     return this.marketplaceDealsService.searchDeals(user?.userId, query, engineOverride, page);
   }
 
+  /** The caller's active price-drop alerts (provider-mode offers), newest first. Remove one
+   * with `PATCH /deals/offers/:offerId/alert` and `{ enabled: false }`. */
+  @Get('alerts')
+  listAlerts(@CurrentUser() user: CurrentUserPayload) {
+    return this.marketplaceDealsService.listAlerts(user.userId);
+  }
+
   /** Create/update/disable a price-drop alert on a specific provider-mode merchant offer
    * (`offerId` from a `GET /deals/search` result's `offerId`). Provider-neutral — replaces
    * `PATCH /deals/:id/track` for offers coming from the new engine. */

@@ -10,10 +10,11 @@ import { PushPlatform, User, UserDocument } from '@/modules/users/schemas/user.s
 import {
   Notification,
   NotificationDocument,
+  NotificationTarget,
   NotificationType,
 } from './schemas/notification.schema';
 
-export interface PublicNotification {
+export interface PublicNotification extends NotificationTarget {
   id: string;
   title: string;
   message: string;
@@ -59,13 +60,19 @@ export class NotificationsService {
 
   async create(
     userId: string,
-    data: { title: string; message: string; type: NotificationType },
+    data: { title: string; message: string; type: NotificationType } & NotificationTarget,
   ): Promise<void> {
     await this.notificationModel.create({ userId, ...data });
 
+    // FCM data values must be strings; leave out the target fields that aren't set.
+    const pushData: Record<string, string> = { type: data.type };
+    if (data.entityType) pushData.entityType = data.entityType;
+    if (data.entityId) pushData.entityId = data.entityId;
+    if (data.groupId) pushData.groupId = data.groupId;
+
     // Push to the user's devices. Awaited (not fire-and-forget) because a serverless instance
     // may be frozen once the response is sent; a push failure never fails the caller.
-    await this.dispatchPushToUser(userId, data.title, data.message, { type: data.type }).catch(
+    await this.dispatchPushToUser(userId, data.title, data.message, pushData).catch(
       (err) => {
         this.logger.warn(`Failed to dispatch remote push: ${err.message}`);
       },
@@ -183,6 +190,9 @@ export class NotificationsService {
       type: doc.type,
       read: doc.read,
       createdAt: doc.createdAt.toISOString(),
+      ...(doc.entityType ? { entityType: doc.entityType } : {}),
+      ...(doc.entityId ? { entityId: doc.entityId } : {}),
+      ...(doc.groupId ? { groupId: doc.groupId } : {}),
     };
   }
 }
