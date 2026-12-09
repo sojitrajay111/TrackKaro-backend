@@ -10,7 +10,8 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 
 import { CategoryName } from '@/common/constants/categories';
-import { toMajorUnits, toMinorUnits } from '@/common/money/money.util';
+import { formatINR, toMajorUnits, toMinorUnits } from '@/common/money/money.util';
+import { UsersService } from '@/modules/users/users.service';
 import { NotificationsService } from '@/modules/notifications/notifications.service';
 import {
   PublicTransaction,
@@ -122,7 +123,33 @@ export class GroupsService {
     private readonly debtSimplificationService: DebtSimplificationService,
     private readonly notificationsService: NotificationsService,
     private readonly transactionsService: TransactionsService,
+    private readonly usersService: UsersService,
   ) {}
+
+  /**
+   * Names as other members should read them in a notification. The group creator is stored as
+   * a member called "You", which reads wrong on everyone else's phone ("You added ..."), so it
+   * becomes the creator's real name. `actor` is the real name of whoever made the change.
+   */
+  private async notificationNames(
+    group: ExpenseGroupDocument,
+    actorUserId: string,
+  ): Promise<{ label: (memberName: string) => string; actor: string }> {
+    const isYou = (name: string) => name.trim().toLowerCase() === 'you';
+    const youMember = group.members.find((m) => isYou(m.name));
+    const youUserId = (youMember?.linkedUserId ?? group.userId).toString();
+
+    const nameOf = async (id: string) => (await this.usersService.findById(id))?.name?.trim() || '';
+    const youName = (await nameOf(youUserId)) || 'Group owner';
+    const actorName =
+      actorUserId === youUserId
+        ? youName
+        : (await nameOf(actorUserId)) ||
+          group.members.find((m) => m.linkedUserId?.toString() === actorUserId)?.name ||
+          'A member';
+
+    return { label: (memberName) => (isYou(memberName) ? youName : memberName), actor: actorName };
+  }
 
   private generateInviteCode(): string {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -306,11 +333,12 @@ export class GroupsService {
 
     await group.save();
 
+    const joinNames = await this.notificationNames(group, userId);
     await this.broadcastGroupActivity(
       group,
       userId,
       'Member Joined Group',
-      `"${joinedMemberName}" joined ${group.name} using the invite code!`,
+      `${joinNames.actor} joined ${group.name} as "${joinNames.label(joinedMemberName)}"`,
     );
 
     const expenses = await this.expenseModel
@@ -446,11 +474,15 @@ export class GroupsService {
       notes: dto.notes,
     });
 
+    const addNames = await this.notificationNames(group, userId);
+    const payer = addNames.label(dto.paidBy);
     await this.broadcastGroupActivity(
       group,
       userId,
       'Group Expense Added',
-      `${dto.paidBy} added "${dto.title}" (₹${dto.totalAmount}) in ${group.name}`,
+      `${addNames.actor} added "${dto.title}" (${formatINR(dto.totalAmount)}${
+        payer === addNames.actor ? '' : `, paid by ${payer}`
+      }) in ${group.name}`,
       expense._id.toString(),
     );
 
@@ -491,6 +523,7 @@ export class GroupsService {
       amount: toMajorUnits(s.amountMinor),
     }));
 
+    const names = await this.notificationNames(group, userId);
     const changes: string[] = [];
 
     if (dto.title !== undefined && dto.title !== oldTitle) {
@@ -498,10 +531,10 @@ export class GroupsService {
       expense.title = dto.title;
     }
     if (dto.totalAmount !== undefined && dto.totalAmount !== oldAmount) {
-      changes.push(`Amount: ₹${oldAmount} → ₹${dto.totalAmount}`);
+      changes.push(`Amount: ${formatINR(oldAmount)} → ${formatINR(dto.totalAmount)}`);
     }
     if (dto.paidBy !== undefined && dto.paidBy !== oldPaidBy) {
-      changes.push(`Paid by: ${oldPaidBy} → ${dto.paidBy}`);
+      changes.push(`Paid by: ${names.label(oldPaidBy)} → ${names.label(dto.paidBy)}`);
       expense.paidBy = dto.paidBy;
     }
     if (dto.date !== undefined && dto.date !== oldDate) {
@@ -555,14 +588,16 @@ export class GroupsService {
         for (const [member, newAmt] of newMap.entries()) {
           const prevAmt = oldMap.get(member);
           if (prevAmt === undefined) {
-            splitChanges.push(`+${member} added (₹${newAmt})`);
+            splitChanges.push(`+${names.label(member)} added (${formatINR(newAmt)})`);
           } else if (Math.abs(prevAmt - newAmt) > 0.01) {
-            splitChanges.push(`${member}: ₹${prevAmt} → ₹${newAmt}`);
+            splitChanges.push(
+              `${names.label(member)}: ${formatINR(prevAmt)} → ${formatINR(newAmt)}`,
+            );
           }
         }
         for (const [member, prevAmt] of oldMap.entries()) {
           if (!newMap.has(member)) {
-            splitChanges.push(`-${member} removed (was ₹${prevAmt})`);
+            splitChanges.push(`-${names.label(member)} removed (was ${formatINR(prevAmt)})`);
           }
         }
         if (splitChanges.length > 0) {
@@ -593,8 +628,8 @@ export class GroupsService {
 
     const changeSummary =
       changes.length > 0
-        ? `Updated in "${group.name}":\n• ${changes.join('\n• ')}`
-        : `Updated "${expense.title}" (₹${toMajorUnits(expense.totalAmountMinor)}) in ${group.name}`;
+        ? `${names.actor} updated it in "${group.name}":\n• ${changes.join('\n• ')}`
+        : `${names.actor} updated "${expense.title}" (${formatINR(toMajorUnits(expense.totalAmountMinor))}) in ${group.name}`;
 
     await this.broadcastGroupActivity(
       group,
@@ -625,11 +660,12 @@ export class GroupsService {
     // Shares people had confirmed into their own spending go with it.
     await this.transactionsService.removeGroupShares(confirmedIds);
 
+    const delNames = await this.notificationNames(group, userId);
     await this.broadcastGroupActivity(
       group,
       userId,
       `Group Expense Deleted: "${title}"`,
-      `Deleted from "${group.name}":\n• Previous Amount: ₹${amount}\n• Paid by: ${paidBy}\n• Involved: ${splitCount} members (balances recalculated)`,
+      `${delNames.actor} deleted it from "${group.name}":\n• Amount: ${formatINR(amount)}\n• Paid by: ${delNames.label(paidBy)}\n• Involved: ${splitCount} members (balances recalculated)`,
     );
   }
 
@@ -663,11 +699,12 @@ export class GroupsService {
       notes: dto.notes ?? 'Settlement payment',
     });
 
+    const settleNames = await this.notificationNames(group, userId);
     await this.broadcastGroupActivity(
       group,
       userId,
       'Group Settlement Recorded',
-      `${dto.fromMember} paid ${dto.toMember} ₹${dto.amount} in ${group.name}`,
+      `${settleNames.label(dto.fromMember)} paid ${settleNames.label(dto.toMember)} ${formatINR(dto.amount)} in ${group.name}`,
     );
 
     return this.toPublicExpense(expense);
