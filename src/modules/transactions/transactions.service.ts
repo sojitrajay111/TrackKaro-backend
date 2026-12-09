@@ -4,7 +4,6 @@ import { FilterQuery, Model, Types } from 'mongoose';
 
 import { toMajorUnits, toMinorUnits } from '@/common/money/money.util';
 import { BudgetsService } from '@/modules/budgets/budgets.service';
-import { NotificationsService } from '@/modules/notifications/notifications.service';
 import { CreateTransactionDto } from './dto/create-transaction.dto';
 import { QueryTransactionsDto } from './dto/query-transactions.dto';
 import { UpdateTransactionDto } from './dto/update-transaction.dto';
@@ -36,7 +35,6 @@ export class TransactionsService {
   constructor(
     @InjectModel(Transaction.name) private readonly transactionModel: Model<TransactionDocument>,
     private readonly budgetsService: BudgetsService,
-    private readonly notificationsService: NotificationsService,
   ) {}
 
   async create(userId: string, dto: CreateTransactionDto): Promise<PublicTransaction> {
@@ -68,17 +66,8 @@ export class TransactionsService {
       notes: dto.notes,
     });
 
-    // Awaited so serverless doesn't cut it off; failures are swallowed below.
-    await this.notificationsService
-      .create(userId, {
-        title: doc.type === 'income' ? 'Income Added' : 'Expense Added',
-        message: `${doc.type === 'income' ? 'Received' : 'Spent'} ₹${toMajorUnits(doc.amountMinor)} for "${doc.title}"`,
-        type: 'activity',
-        entityType: 'transaction',
-        entityId: doc._id.toString(),
-      })
-      .catch(() => {});
-
+    // No notification: the user just did this themselves, so it would only be noise.
+    // Notifications are for things they didn't do (budget alerts, group activity, due dates).
     return this.toPublic(doc);
   }
 
@@ -132,29 +121,6 @@ export class TransactionsService {
       .exec();
     if (!existing) throw new NotFoundException('Transaction not found');
 
-    const oldTitle = existing.title;
-    const oldAmount = toMajorUnits(existing.amountMinor);
-    const oldCategory = existing.category;
-    const oldType = existing.type;
-    const oldDate = existing.date;
-
-    const changes: string[] = [];
-    if (dto.title !== undefined && dto.title !== oldTitle) {
-      changes.push(`Title: "${oldTitle}" → "${dto.title}"`);
-    }
-    if (dto.amount !== undefined && toMinorUnits(dto.amount) !== existing.amountMinor) {
-      changes.push(`Amount: ₹${oldAmount} → ₹${dto.amount}`);
-    }
-    if (dto.category !== undefined && dto.category !== oldCategory) {
-      changes.push(`Category: ${oldCategory} → ${dto.category}`);
-    }
-    if (dto.type !== undefined && dto.type !== oldType) {
-      changes.push(`Type: ${oldType} → ${dto.type}`);
-    }
-    if (dto.date !== undefined && dto.date !== oldDate) {
-      changes.push(`Date: ${oldDate} → ${dto.date}`);
-    }
-
     const patch: Record<string, unknown> = { ...dto };
     if (dto.amount !== undefined) {
       patch.amountMinor = toMinorUnits(dto.amount);
@@ -164,22 +130,7 @@ export class TransactionsService {
     Object.assign(existing, patch);
     await existing.save();
 
-    const changeSummary =
-      changes.length > 0
-        ? `Updated "${existing.title}":\n• ${changes.join('\n• ')}`
-        : `Updated "${existing.title}" (₹${toMajorUnits(existing.amountMinor)})`;
-
-    // Awaited so serverless doesn't cut it off; failures are swallowed below.
-    await this.notificationsService
-      .create(userId, {
-        title: `Personal Expense Updated: "${existing.title}"`,
-        message: changeSummary,
-        type: 'activity',
-        entityType: 'transaction',
-        entityId: existing._id.toString(),
-      })
-      .catch(() => {});
-
+    // No notification for the user's own edit (see create()).
     return this.toPublic(existing);
   }
 
@@ -219,22 +170,8 @@ export class TransactionsService {
       .exec();
     if (!doc) throw new NotFoundException('Transaction not found');
 
-    const title = doc.title;
-    const amount = toMajorUnits(doc.amountMinor);
-    const category = doc.category;
-    const date = doc.date;
+    // No notification for the user's own delete (see create()).
     await doc.deleteOne();
-
-    // Awaited so serverless doesn't cut it off; failures are swallowed below.
-    await this.notificationsService
-      .create(userId, {
-        title: `Personal Expense Deleted: "${title}"`,
-        message: `Deleted "${title}":\n• Previous Amount: ₹${amount}\n• Category: ${category}\n• Date: ${date}`,
-        type: 'activity',
-        // No id: the transaction is gone, so the app opens the Activity list.
-        entityType: 'transaction',
-      })
-      .catch(() => {});
   }
 
   async deleteAllForUser(userId: string): Promise<void> {
