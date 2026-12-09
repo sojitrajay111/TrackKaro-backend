@@ -31,6 +31,12 @@ import {
 } from './schemas/password-reset-otp.schema';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
+/**
+ * A token rotated less than this long ago may be presented again without being treated as
+ * theft: the client lost the response (network drop, app killed mid-request) or two tabs
+ * refreshed at once. It gets a fresh pair in the same family instead of a family-wide logout.
+ */
+const REFRESH_REUSE_GRACE_MS = 60 * 1000;
 
 export interface AuthTokens {
   accessToken: string;
@@ -94,7 +100,12 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token.');
     }
 
-    if (record.revoked) {
+    const rotatedRecently =
+      record.revoked &&
+      record.rotatedAt !== undefined &&
+      Date.now() - record.rotatedAt.getTime() < REFRESH_REUSE_GRACE_MS;
+
+    if (record.revoked && !rotatedRecently) {
       // A revoked token being presented again means it was stolen/replayed — kill the whole
       // lineage descended from that login so every device on it is forced to log in again.
       await this.refreshTokenModel
@@ -120,7 +131,12 @@ export class AuthService {
       record.familyId,
     );
 
-    record.revoked = true;
+    // A repeat inside the grace window keeps the first rotation's timestamp, so the window
+    // can't be stretched by replaying the same token over and over.
+    if (!rotatedRecently) {
+      record.revoked = true;
+      record.rotatedAt = new Date();
+    }
     record.replacedByHash = this.hashToken(tokens.refreshToken);
     await record.save();
 

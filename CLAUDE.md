@@ -112,7 +112,7 @@ Pipeline (`engine/`):
 
 ### Auth
 
-- Access + refresh JWT pair, refresh-token rotation with reuse detection (a reused/replayed refresh token invalidates the whole token family), bcrypt password hashing. `logout-all` revokes every active refresh token for the user; a successful password reset does the same automatically.
+- Access + refresh JWT pair (15 min / 30 days, sliding: every refresh issues a new 30-day token), refresh-token rotation with reuse detection (a reused/replayed refresh token invalidates the whole token family), bcrypt password hashing. A token rotated less than 60 s ago (`REFRESH_REUSE_GRACE_MS`, tracked by `RefreshToken.rotatedAt`) may refresh again without triggering reuse detection, which covers a lost response or two tabs refreshing at once; logout revocations have no `rotatedAt` and get no grace. `logout-all` revokes every active refresh token for the user; a successful password reset does the same automatically.
 - **Email OTP password reset:** `POST /auth/forgot-password` emails a time-limited 6-digit code via `MailService` (nodemailer, Gmail SMTP — requires `EMAIL_USER`/`EMAIL_PASSCODE`, a Gmail [App Password](https://myaccount.google.com/apppasswords), not the account password). `POST /auth/reset-password` verifies the OTP (`schemas/password-reset-otp.schema.ts`, TTL-indexed) and rotates the password + revokes all sessions. If email isn't configured, `MailService` throws a clear `ServiceUnavailableException` rather than the OTP silently failing or the app crashing at boot.
 
 ### Config (`src/config/configuration.ts`, `src/config/env.validation.ts`)

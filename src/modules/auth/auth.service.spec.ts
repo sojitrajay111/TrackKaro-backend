@@ -1,7 +1,8 @@
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
-import { MongooseModule } from '@nestjs/mongoose';
+import { MongooseModule, getModelToken } from '@nestjs/mongoose';
+import type { Model } from 'mongoose';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
@@ -13,6 +14,7 @@ import { UsersModule } from '@/modules/users/users.module';
 import { AuthService } from './auth.service';
 import { PasswordResetOtp, PasswordResetOtpSchema } from './schemas/password-reset-otp.schema';
 import { RefreshToken, RefreshTokenSchema } from './schemas/refresh-token.schema';
+import { createHash } from 'crypto';
 
 describe('AuthService', () => {
   let mongod: MongoMemoryServer;
@@ -60,6 +62,16 @@ describe('AuthService', () => {
     await mongod.stop();
   });
 
+  /** Moves a consumed token's rotation time outside the reuse grace window. */
+  const ageRotation = async (refreshToken: string) => {
+    const model = moduleRef.get<Model<RefreshToken>>(getModelToken(RefreshToken.name));
+    const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
+    const res = await model
+      .updateOne({ tokenHash }, { rotatedAt: new Date(Date.now() - 5 * 60 * 1000) })
+      .exec();
+    expect(res.matchedCount).toBe(1);
+  };
+
   const credentials = { email: 'demo@trackkaro.app', password: 'password123', name: 'Demo User' };
 
   it('registers a new user and issues a token pair', async () => {
@@ -96,8 +108,9 @@ describe('AuthService', () => {
 
     const rotated = await authService.refresh(initial.refreshToken);
     expect(rotated.refreshToken).not.toBe(initial.refreshToken);
+    await ageRotation(initial.refreshToken);
 
-    // The old (now-revoked) token must no longer work at all.
+    // Once the grace window has passed, the old (now-revoked) token must no longer work at all.
     await expect(authService.refresh(initial.refreshToken)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
@@ -109,6 +122,7 @@ describe('AuthService', () => {
       password: credentials.password,
     });
     const rotated = await authService.refresh(initial.refreshToken);
+    await ageRotation(initial.refreshToken);
 
     // Replaying the already-consumed `initial` token simulates a stolen token being used
     // after the legitimate client already rotated past it.
@@ -119,6 +133,20 @@ describe('AuthService', () => {
     await expect(authService.refresh(rotated.refreshToken)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  it('lets a just-rotated token refresh again within the grace window (lost response / two tabs)', async () => {
+    const initial = await authService.login({
+      email: credentials.email,
+      password: credentials.password,
+    });
+    const first = await authService.refresh(initial.refreshToken);
+    const second = await authService.refresh(initial.refreshToken);
+
+    expect(second.refreshToken).not.toBe(first.refreshToken);
+    // Neither branch was burned: both new tokens keep working.
+    await expect(authService.refresh(first.refreshToken)).resolves.toBeTruthy();
+    await expect(authService.refresh(second.refreshToken)).resolves.toBeTruthy();
   });
 
   it('logout revokes the refresh token', async () => {

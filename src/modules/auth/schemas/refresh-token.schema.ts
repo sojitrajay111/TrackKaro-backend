@@ -28,6 +28,10 @@ export class RefreshToken {
 
   @Prop()
   replacedByHash?: string;
+
+  /** When this token was rotated (consumed by /auth/refresh). Unset for logout revocations. */
+  @Prop()
+  rotatedAt?: Date;
 }
 
 export const RefreshTokenSchema = SchemaFactory.createForClass(RefreshToken);
