@@ -22,3 +22,6 @@ npm-debug.log*
 .idea
 
 .DS_Store
+
+# Firebase app config belongs to the mobile app, never commit it here
+google-services.json
