@@ -304,9 +304,11 @@ export class MarketplaceDealsService {
       .find({ _id: { $in: alerts.map((a) => a.merchantOfferId) } })
       .exec();
     const offerById = new Map(offers.map((o) => [o._id.toString(), o]));
-    const ordered = alerts
-      .map((a) => offerById.get(a.merchantOfferId.toString()))
-      .filter((o): o is MerchantOfferDocument => Boolean(o));
+    const ordered: MerchantOfferDocument[] = [];
+    for (const alert of alerts) {
+      const offer = offerById.get(alert.merchantOfferId.toString());
+      if (offer) ordered.push(offer);
+    }
     return this.toPublicMerchantDeals(ordered, userId);
   }
 
