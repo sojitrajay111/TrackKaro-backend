@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { BudgetsModule } from '@/modules/budgets/budgets.module';
 import { DealsModule } from '@/modules/deals/deals.module';
+import { GroupsModule } from '@/modules/groups/groups.module';
 import { KhataModule } from '@/modules/khata/khata.module';
 import { RemindersModule } from '@/modules/reminders/reminders.module';
 import { SavingsModule } from '@/modules/savings/savings.module';
@@ -24,6 +25,7 @@ import { RuleBasedAssistantService } from './services/rule-based-assistant.servi
     SavingsModule,
     BudgetsModule,
     TasksModule,
+    GroupsModule,
   ],
   controllers: [AssistantController],
   providers: [

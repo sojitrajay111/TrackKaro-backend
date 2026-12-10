@@ -13,6 +13,7 @@ import { SubscriptionsService } from '@/modules/subscriptions/subscriptions.serv
 import { SavingsService } from '@/modules/savings/savings.service';
 import { BudgetsService } from '@/modules/budgets/budgets.service';
 import { TasksService } from '@/modules/tasks/tasks.service';
+import { GroupsService } from '@/modules/groups/groups.service';
 
 describe('Assistant Modular Services', () => {
   let assistantService: AssistantService;
@@ -73,6 +74,10 @@ describe('Assistant Modular Services', () => {
     findAll: jest.fn().mockResolvedValue([]),
   };
 
+  const mockGroupsService = {
+    findAll: jest.fn().mockResolvedValue([{ id: 'g1', name: 'Goa Trip' }]),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -89,6 +94,7 @@ describe('Assistant Modular Services', () => {
         { provide: SavingsService, useValue: mockSavingsService },
         { provide: BudgetsService, useValue: mockBudgetsService },
         { provide: TasksService, useValue: mockTasksService },
+        { provide: GroupsService, useValue: mockGroupsService },
       ],
     }).compile();
 
@@ -218,6 +224,69 @@ describe('Assistant Modular Services', () => {
         await assistantService.generateReply('user-1', 'show my upcoming bills');
         expect(mockTasksService.create).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('understandVoice', () => {
+    const savedKey = process.env.GEMINI_API_KEY;
+    afterEach(() => {
+      if (savedKey !== undefined) process.env.GEMINI_API_KEY = savedKey;
+      else delete process.env.GEMINI_API_KEY;
+      jest.restoreAllMocks();
+    });
+
+    it('uses the rules without a Gemini key and resolves only the caller groups', async () => {
+      delete process.env.GEMINI_API_KEY;
+      const r = await assistantService.understandVoice('u1', {
+        text: 'dinner 1800 split in goa trip',
+        today: '2026-12-10',
+      });
+      expect(r.intent).toBe('groupExpense');
+      expect(r.slots.groupId).toBe('g1');
+      expect(r.missing).toEqual([]);
+    });
+
+    it('merges a follow-up answer', async () => {
+      delete process.env.GEMINI_API_KEY;
+      const r = await assistantService.understandVoice('u1', {
+        text: 'petrol',
+        today: '2026-12-10',
+        previous: { intent: 'expense', slots: { amount: 500 }, askedFor: 'title' },
+      });
+      expect(r.intent).toBe('expense');
+      expect(r.slots).toMatchObject({ amount: 500, title: 'Petrol', category: 'Fuel' });
+      expect(r.missing).toEqual([]);
+    });
+
+    it('sanitizes the model reply and recomputes missing', async () => {
+      process.env.GEMINI_API_KEY = 'test-key';
+      jest.spyOn(geminiOrchestratorService, 'callGeminiVoiceIntent').mockResolvedValue({
+        intent: 'expense',
+        slots: { amount: 'lots', category: 'Nope', title: 'Zepto', groupId: 'not-mine' },
+        missing: [],
+      });
+      const r = await assistantService.understandVoice('u1', {
+        text: 'zepto order',
+        today: '2026-12-10',
+      });
+      expect(r.intent).toBe('expense');
+      expect(r.slots.title).toBe('Zepto');
+      expect(r.slots.groupId).toBeUndefined();
+      expect(r.slots.category).toBe('Groceries');
+      expect(r.missing).toEqual(['amount']);
+    });
+
+    it('falls back to the rules when the model returns a bad intent', async () => {
+      process.env.GEMINI_API_KEY = 'test-key';
+      jest
+        .spyOn(geminiOrchestratorService, 'callGeminiVoiceIntent')
+        .mockResolvedValue({ intent: 'hack' });
+      const r = await assistantService.understandVoice('u1', {
+        text: 'gave Rahul 2000',
+        today: '2026-12-10',
+      });
+      expect(r.intent).toBe('khata');
+      expect(r.slots).toMatchObject({ personName: 'Rahul', amount: 2000, khataType: 'gave' });
     });
   });
 });

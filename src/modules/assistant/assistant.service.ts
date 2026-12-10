@@ -1,6 +1,7 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 
 import { formatINR } from '@/common/money/money.util';
+import { GroupsService } from '@/modules/groups/groups.service';
 import { KhataService } from '@/modules/khata/khata.service';
 import { PublicTask, TasksService } from '@/modules/tasks/tasks.service';
 import { TransactionsService } from '@/modules/transactions/transactions.service';
@@ -11,7 +12,20 @@ import {
   FinancialSnapshot,
   ScannedBillResult,
   SmartParseResult,
+  VoiceIntentResult,
+  VoiceIntentSlots,
 } from './types';
+import { VoiceIntentDto } from './dto/voice-intent.dto';
+import {
+  VoiceGroupRef,
+  applyDefaults,
+  computeMissing,
+  isVoiceIntent,
+  mergeFollowUp,
+  ruleBasedVoiceIntent,
+  ruleSlots,
+  sanitizeSlots,
+} from './services/voice-intent-parser';
 import { BillOcrService } from './services/bill-ocr.service';
 import { GeminiOrchestratorService } from './services/gemini-orchestrator.service';
 import { RuleBasedAssistantService } from './services/rule-based-assistant.service';
@@ -44,7 +58,106 @@ export class AssistantService {
     private readonly ruleBasedService: RuleBasedAssistantService,
     private readonly geminiOrchestratorService: GeminiOrchestratorService,
     private readonly tasksService: TasksService,
+    private readonly groupsService: GroupsService,
   ) {}
+
+  /**
+   * The single voice page: one sentence (or a follow-up answer) → intent + fields + what's
+   * still missing. Never saves anything; the app shows a card and saves on the user's tap.
+   * Gemini understands it when configured; the rules fill gaps and take over without it.
+   */
+  async understandVoice(userId: string, dto: VoiceIntentDto): Promise<VoiceIntentResult> {
+    const text = dto.text.trim();
+    const today = dto.today && isValidDateKey(dto.today) ? dto.today : localDateKey();
+    const groups: VoiceGroupRef[] = await this.groupsService
+      .findAll(userId)
+      .then((list) => list.map((g) => ({ id: g.id, name: g.name })))
+      .catch(() => []);
+
+    let intent: VoiceIntentResult['intent'] | undefined;
+    let slots: VoiceIntentSlots = {};
+
+    // 1. A follow-up answer ("On what?" → "petrol") merges into the earlier turn.
+    const previous = dto.previous
+      ? {
+          intent: dto.previous.intent,
+          slots: sanitizeSlots(dto.previous.slots, groups),
+          askedFor: dto.previous.askedFor,
+        }
+      : undefined;
+    if (previous) {
+      const merged = mergeFollowUp(previous, text, today, groups);
+      if (merged) {
+        intent = merged.intent;
+        slots = merged.slots;
+      }
+    }
+
+    const geminiKey = process.env.GEMINI_API_KEY;
+    const stillMissing = intent ? computeMissing(intent, applyDefaults(intent, slots, today)) : [];
+    // 2. Gemini for fresh sentences, or when the rules couldn't read the follow-up answer.
+    if (
+      geminiKey &&
+      (!intent || (previous?.askedFor && stillMissing.includes(previous.askedFor)))
+    ) {
+      try {
+        const ai = await this.geminiOrchestratorService.callGeminiVoiceIntent(
+          text,
+          today,
+          groups.map((g) => g.name),
+          geminiKey,
+          intent && previous
+            ? { intent: previous.intent, slots: { ...slots }, askedFor: previous.askedFor }
+            : undefined,
+        );
+        if (ai && isVoiceIntent(ai.intent)) {
+          const aiSlots = sanitizeSlots(ai.slots, groups);
+          if (intent && previous) {
+            // Follow-up: keep the earlier intent; take only fields the model added.
+            slots = {
+              ...aiSlots,
+              ...slots,
+              ...pickDefined(aiSlots, computeMissing(intent, slots)),
+            };
+          } else {
+            intent = ai.intent;
+            // The rules fill anything the model left out.
+            slots = { ...ruleSlots(intent, text, today, groups), ...aiSlots };
+          }
+        }
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Gemini voice intent failed, using rules: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    // 3. No model (or it failed): rules only.
+    if (!intent) {
+      const rules = ruleBasedVoiceIntent(text, today, groups);
+      intent = rules.intent;
+      slots = rules.slots;
+    }
+
+    slots = applyDefaults(intent, slots, today);
+    const result: VoiceIntentResult = {
+      transcript: text,
+      intent,
+      slots,
+      missing: computeMissing(intent, slots),
+    };
+    if (intent === 'question') {
+      try {
+        const reply = await this.generateReply(userId, text, today);
+        result.answer = reply.text;
+      } catch (err: unknown) {
+        this.logger.warn(
+          `Voice question reply failed: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+    return result;
+  }
 
   /**
    * Turns a reminder / to-do sentence into a task: Gemini understands it when configured, the
@@ -377,4 +490,14 @@ export class AssistantService {
 function formatTime12h(hhmm: string): string {
   const [h, m] = hhmm.split(':').map(Number);
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+
+/** The listed keys of `slots` that have a value. */
+function pickDefined(slots: VoiceIntentSlots, keys: string[]): VoiceIntentSlots {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) {
+    const v = (slots as Record<string, unknown>)[k];
+    if (v !== undefined) out[k] = v;
+  }
+  return out as VoiceIntentSlots;
 }

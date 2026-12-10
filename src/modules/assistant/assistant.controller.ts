@@ -6,6 +6,7 @@ import { ScanBillDto } from './dto/scan-bill.dto';
 import { ParseTaskDto, TranscribeDto } from './dto/parse-task.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 import { SmartParseDto } from './dto/smart-parse.dto';
+import { VoiceIntentDto } from './dto/voice-intent.dto';
 
 @Controller('assistant')
 export class AssistantController {
@@ -31,6 +32,12 @@ export class AssistantController {
   @Post('transcribe')
   transcribe(@CurrentUser() _user: CurrentUserPayload, @Body() dto: TranscribeDto) {
     return this.assistantService.transcribe(dto.audioBase64, dto.mimeType);
+  }
+
+  /** The single voice page: a sentence (or a follow-up answer) → intent + fields. Saves nothing. */
+  @Post('voice-intent')
+  voiceIntent(@CurrentUser() user: CurrentUserPayload, @Body() dto: VoiceIntentDto) {
+    return this.assistantService.understandVoice(user.userId, dto);
   }
 
   @Post('smart-parse')

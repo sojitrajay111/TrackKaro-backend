@@ -339,6 +339,67 @@ Return strict JSON:
     return this.geminiJson([{ text: prompt }], apiKey);
   }
 
+  /**
+   * The single voice page: works out what one sentence is about and pulls out its fields.
+   * The reply is untrusted: AssistantService validates it (voice-intent-parser.ts#sanitizeSlots).
+   */
+  async callGeminiVoiceIntent(
+    text: string,
+    today: string,
+    groupNames: string[],
+    apiKey: string,
+    previous?: { intent: string; slots: Record<string, unknown>; askedFor?: string },
+  ): Promise<Record<string, unknown> | null> {
+    const weekday = new Date(`${today}T00:00:00Z`).toLocaleDateString('en-US', {
+      weekday: 'long',
+      timeZone: 'UTC',
+    });
+    const followUp = previous
+      ? `\nThis is a follow-up. Earlier the app understood intent "${previous.intent}" with fields ${JSON.stringify(previous.slots)} and asked the user for "${previous.askedFor ?? 'more details'}". Treat the sentence as that answer and return the merged result, unless it is clearly a brand-new command.`
+      : '';
+    const prompt = `You are the voice assistant of TrackKaro, an Indian personal-finance app. Today is ${weekday}, ${today} (the user's local date).
+The sentence may be English, Hindi, Gujarati, Hinglish or a mix, and may contain speech-to-text mistakes.
+The user's groups (for split expenses): ${groupNames.length ? groupNames.map((n) => JSON.stringify(n)).join(', ') : 'none'}.
+Sentence: ${JSON.stringify(text)}${followUp}
+
+Pick ONE intent:
+- "dealSearch": find / search / show / price of a product ("find iphone 17 in black" -> query "iphone 17 black")
+- "task": remind me / to-do / call someone at a time
+- "bill": a bill or EMI with a due date ("electricity bill 1600 due on 15th")
+- "subscription": a recurring service (Netflix, Spotify, gym, "every month", "monthly")
+- "khata": money lent to or borrowed from a person (gave/lent/took/borrowed, diya/liya, aapya/lidha)
+- "groupExpense": an expense split in one of the user's groups ("split", "in <group>")
+- "income": salary, received, credited
+- "expense": spent / paid / bought something
+- "question": asking about their own money ("how much did I spend on food", "can I afford ...")
+- "unknown": none of these
+
+Return strict JSON:
+{
+  "intent": one of the above,
+  "slots": {
+    "amount": rupees as a number or null,
+    "title": short name (merchant/item for expense or income, what the group expense was for, task title starting with a verb without the date/time, bill name like "Electricity bill", subscription service name) or null,
+    "category": "Food"|"Shopping"|"Travel"|"Bills"|"Entertainment"|"Health"|"Education"|"Rent"|"EMI"|"Fuel"|"Groceries"|"Subscriptions"|"Other" or null,
+    "date": "YYYY-MM-DD" when the expense/income/khata/group expense happened ("kal" usually means yesterday here) or null,
+    "paymentMethod": "UPI"|"Credit Card"|"Debit Card"|"Cash"|"Net Banking" or null,
+    "personName": khata person's name or null,
+    "khataType": "gave" (user lent/paid them) | "took" (user borrowed/received) or null,
+    "notes": extra detail or null,
+    "groupName": exactly one of the user's group names above, or null,
+    "dueDate": "YYYY-MM-DD" for a task or bill (a bare day like "15th" means the next 15th) or null,
+    "dueTime": "HH:mm" 24-hour task time or null,
+    "priority": "low"|"medium"|"high" or null,
+    "frequency": bill repeat "Monthly"|"Quarterly"|"Yearly"|"One-time" or null,
+    "billingCycle": subscription "Monthly"|"Quarterly"|"Yearly" or null,
+    "nextBillingDate": "YYYY-MM-DD" next subscription charge or null,
+    "query": product search words for dealSearch or null
+  }
+}
+Only fill fields the user actually said (or that follow directly from it). Never invent amounts or names.`;
+    return this.geminiJson([{ text: prompt }], apiKey);
+  }
+
   /** Speech to text for the app's voice input (audio recorded on the phone). */
   async callGeminiTranscribe(
     audioBase64: string,
