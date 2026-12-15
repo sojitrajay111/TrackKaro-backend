@@ -146,7 +146,9 @@ describe('Assistant Modular Services', () => {
       const reply = await assistantService.generateReply('user-1', 'Can I afford a ₹10,000 phone?');
       expect(reply.actionType).toBe('affordability_check');
       expect(reply.payload).toBeDefined();
-      expect(reply.text).toContain('Current balance');
+      // No income, budgets or history in the mocks: it must not invent a ₹0 balance.
+      expect(reply.text).toContain('Not enough data');
+      expect(reply.text).not.toContain('Current balance');
     });
 
     it('guides user for external market price searches', async () => {

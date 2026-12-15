@@ -8,11 +8,31 @@ import { RemindersService } from '@/modules/reminders/reminders.service';
 import { SavingsService } from '@/modules/savings/savings.service';
 import { SubscriptionsService } from '@/modules/subscriptions/subscriptions.service';
 import { TransactionsService } from '@/modules/transactions/transactions.service';
-import { AffordabilityPayload, ChatReply, FinancialSnapshot, SmartParseResult } from '../types';
+import {
+  AffordabilityBasis,
+  AffordabilityPayload,
+  ChatReply,
+  FinancialSnapshot,
+  SmartParseResult,
+  SpendingSummaryPayload,
+} from '../types';
 import { localDateKey } from '@/common/date/local-date.util';
 
 const TOP_CATEGORY_COUNT = 4;
 const ALL_TRANSACTIONS_LIMIT = 1000;
+const SPENDING_SUMMARY_TOP = 5;
+
+/**
+ * "YYYY-MM" of the month `back` months before the user's current month (India time).
+ * Transaction dates are stored as "YYYY-MM-DD", so comparing this prefix avoids UTC shifts.
+ */
+function monthKey(back = 0, now = new Date()): string {
+  const [y, m] = localDateKey(undefined, now).split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 - back, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+const inMonth = (date: string, key: string) => String(date ?? '').slice(0, 7) === key;
 
 @Injectable()
 export class RuleBasedAssistantService {
@@ -32,9 +52,7 @@ export class RuleBasedAssistantService {
    * current balance, upcoming bills, budget remaining, and safe discretionary spending limit.
    */
   async getFinancialSnapshot(userId: string): Promise<FinancialSnapshot> {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
+    const thisMonth = monthKey();
 
     const { items: allTx } = await this.transactionsService.findAll(userId, {
       page: 1,
@@ -48,17 +66,11 @@ export class RuleBasedAssistantService {
     const totalExpenseAllTime = expenseTx.reduce((sum, t) => sum + t.amount, 0);
 
     // Current month expenses
-    const thisMonthExpenses = expenseTx.filter((t) => {
-      const d = new Date(t.date);
-      return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
-    });
+    const thisMonthExpenses = expenseTx.filter((t) => inMonth(t.date, thisMonth));
     const totalSpentThisMonth = thisMonthExpenses.reduce((sum, t) => sum + t.amount, 0);
 
     // Current month income
-    const thisMonthIncome = incomeTx.filter((t) => {
-      const d = new Date(t.date);
-      return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
-    });
+    const thisMonthIncome = incomeTx.filter((t) => inMonth(t.date, thisMonth));
     const totalIncomeThisMonth = thisMonthIncome.reduce((sum, t) => sum + t.amount, 0);
 
     // Budgets
@@ -73,15 +85,37 @@ export class RuleBasedAssistantService {
     const upcomingBills = pendingReminders.reduce((sum, r) => sum + r.amount, 0);
 
     // Actual current balance from recorded income & expenses
+    const hasIncome = totalIncomeAllTime > 0;
     const netBalance = totalIncomeAllTime - totalExpenseAllTime;
     const currentBalance = Math.max(0, netBalance);
 
-    // Safe discretionary spending limit
+    // Safe discretionary spending limit. Without any recorded income the balance is unknown
+    // (not ₹0), so only the budget can bound it.
     const availableAfterBills = Math.max(0, currentBalance - upcomingBills);
-    const safeSpendingLimit =
-      effectiveBudget > 0 ? Math.min(budgetRemaining, availableAfterBills) : availableAfterBills;
+    const safeSpendingLimit = !hasIncome
+      ? budgetRemaining
+      : effectiveBudget > 0
+        ? Math.min(budgetRemaining, availableAfterBills)
+        : availableAfterBills;
+
+    // Usual monthly spending: the last 3 calendar months that have any expense.
+    const monthTotals: number[] = [];
+    for (let back = 1; back <= 3; back++) {
+      const key = monthKey(back);
+      const total = expenseTx
+        .filter((t) => inMonth(t.date, key))
+        .reduce((sum, t) => sum + t.amount, 0);
+      if (total > 0) monthTotals.push(total);
+    }
+    const averageMonthlySpend =
+      monthTotals.length > 0
+        ? Math.round(monthTotals.reduce((a, b) => a + b, 0) / monthTotals.length)
+        : 0;
 
     return {
+      hasIncome,
+      budgetLimitTotal: totalBudget,
+      averageMonthlySpend,
       currentBalance,
       upcomingBills,
       totalBudget: effectiveBudget,
@@ -169,60 +203,100 @@ export class RuleBasedAssistantService {
     item: string,
   ): Promise<Pick<ChatReply, 'text' | 'actionType' | 'payload'>> {
     const snapshot = await this.getFinancialSnapshot(userId);
-    const { currentBalance, upcomingBills, budgetRemaining, safeSpendingLimit } = snapshot;
+    const {
+      hasIncome,
+      budgetLimitTotal,
+      averageMonthlySpend,
+      currentBalance,
+      upcomingBills,
+      budgetRemaining,
+      safeSpendingLimit,
+      totalSpentThisMonth,
+    } = snapshot;
+
+    const basis: AffordabilityBasis = hasIncome
+      ? 'balance'
+      : budgetLimitTotal > 0
+        ? 'budget'
+        : averageMonthlySpend > 0
+          ? 'average'
+          : 'none';
 
     let verdict: 'safe' | 'caution' | 'danger' = 'safe';
     let verdictTitle = 'Yes! You can comfortably afford this.';
-    let verdictSubtitle = `This purchase fits within your safe discretionary budget of ${formatINR(safeSpendingLimit)}.`;
+    let verdictSubtitle = '';
     let warning: string | undefined = undefined;
 
-    if (currentBalance === 0 && requestedAmount > 0) {
+    if (basis === 'balance') {
+      verdictSubtitle = `This purchase fits within your safe discretionary budget of ${formatINR(safeSpendingLimit)}.`;
+      if (requestedAmount > currentBalance) {
+        verdict = 'danger';
+        verdictTitle = "No, I'd strongly advise against this.";
+        verdictSubtitle = `This purchase exceeds your current available balance of ${formatINR(currentBalance)}.`;
+        warning = `⚠️ ${formatINR(requestedAmount)} exceeds your total available balance.`;
+      } else if (requestedAmount > safeSpendingLimit) {
+        verdict = 'caution';
+        verdictTitle = "Yes, but I'd recommend waiting.";
+        verdictSubtitle = `Your safe discretionary spending limit this month is ${formatINR(safeSpendingLimit)}.`;
+        warning = `⚠️ ${formatINR(requestedAmount)} would exceed your safe discretionary budget.`;
+      }
+    } else if (basis === 'budget') {
+      verdictTitle = 'Yes, this fits your budget.';
+      verdictSubtitle = `You have ${formatINR(budgetRemaining)} left in this month's budget of ${formatINR(budgetLimitTotal)}.`;
+      if (requestedAmount > budgetLimitTotal) {
+        verdict = 'danger';
+        verdictTitle = 'This is more than your whole monthly budget.';
+        warning = `⚠️ ${formatINR(requestedAmount)} is more than your monthly budget of ${formatINR(budgetLimitTotal)}.`;
+      } else if (requestedAmount > budgetRemaining) {
+        verdict = 'caution';
+        verdictTitle = "This would take you over this month's budget.";
+        warning = `⚠️ ${formatINR(requestedAmount)} is ${formatINR(requestedAmount - budgetRemaining)} more than what's left.`;
+      }
+    } else if (basis === 'average') {
+      const pct = Math.round((requestedAmount / averageMonthlySpend) * 100);
+      verdictSubtitle = `That's ${pct}% of what you usually spend in a month (${formatINR(averageMonthlySpend)}). Set a monthly budget for a clearer answer.`;
+      if (pct > 50) {
+        verdict = 'danger';
+        verdictTitle = 'This is a very big purchase for you.';
+        warning = `⚠️ ${formatINR(requestedAmount)} is more than half of your usual monthly spending.`;
+      } else if (pct > 15) {
+        verdict = 'caution';
+        verdictTitle = 'This is a big purchase for you.';
+      } else {
+        verdictTitle = 'Looks affordable.';
+      }
+    } else {
       verdict = 'caution';
-      verdictTitle = 'No income or balance recorded yet.';
+      verdictTitle = 'Not enough data to answer yet.';
       verdictSubtitle =
-        "Please log your income or bank balance using the '+' button to run an accurate affordability check.";
-      warning = '⚠️ Your recorded balance is ₹0.';
-    } else if (requestedAmount > currentBalance) {
-      verdict = 'danger';
-      verdictTitle = "No, I'd strongly advise against this.";
-      verdictSubtitle = `This purchase exceeds your current available balance of ${formatINR(currentBalance)}.`;
-      warning = `⚠️ ${formatINR(requestedAmount)} exceeds your total available balance.`;
-    } else if (requestedAmount > safeSpendingLimit) {
-      verdict = 'caution';
-      verdictTitle = "Yes, but I'd recommend waiting.";
-      verdictSubtitle = `Your safe discretionary spending limit this month is ${formatINR(safeSpendingLimit)}.`;
-      warning = `⚠️ ${formatINR(requestedAmount)} would exceed your safe discretionary budget.`;
+        'Set a monthly budget or keep logging expenses, and I can tell you whether this fits.';
     }
 
-    const safeCeilK = safeSpendingLimit > 0 ? Math.round(safeSpendingLimit / 1000) * 1000 : 0;
-    const limitLabel =
-      safeCeilK >= 1000 ? `${Math.round(safeCeilK / 1000)}K` : formatINR(safeCeilK);
+    // Deals shortcut only when we know a real ceiling to search under.
+    const ceiling = basis === 'balance' || basis === 'budget' ? safeSpendingLimit : 0;
+    // Exact, never rounded up: "under ₹11K" for a ₹10,922 limit would overstate it.
+    const limitLabel = formatINR(Math.floor(ceiling)).replace(/^₹/, '');
 
     let actionButton: AffordabilityPayload['actionButton'] = undefined;
-    if (currentBalance > 0 && safeSpendingLimit > 0) {
+    if (ceiling > 0 && (basis === 'budget' || currentBalance > 0)) {
       actionButton =
         verdict === 'caution' || verdict === 'danger'
           ? {
               label: `Find ${item}s under ₹${limitLabel}`,
               action: 'search_deals',
-              params: {
-                query: item,
-                maxPrice: safeSpendingLimit,
-              },
+              params: { query: item, maxPrice: Math.floor(ceiling) },
             }
           : {
               label: `Find deals for ${item}`,
               action: 'search_deals',
-              params: {
-                query: item,
-                maxPrice: requestedAmount,
-              },
+              params: { query: item, maxPrice: requestedAmount },
             };
     }
 
     const payload: AffordabilityPayload = {
       item,
       requestedAmount,
+      basis,
       verdict,
       verdictTitle,
       verdictSubtitle,
@@ -231,19 +305,44 @@ export class RuleBasedAssistantService {
         upcomingBills,
         budgetRemaining,
         safeSpendingLimit,
+        monthlyBudget: budgetLimitTotal,
+        spentThisMonth: totalSpentThisMonth,
+        averageMonthlySpend,
       },
       warning,
       actionButton,
     };
 
-    const text =
-      `${verdictTitle}\n\n` +
-      `Current balance      ${formatINR(currentBalance)}\n` +
-      `Upcoming bills       ${formatINR(upcomingBills)}\n` +
-      `Budget remaining     ${formatINR(budgetRemaining)}\n` +
-      `Safe spending limit  ${formatINR(safeSpendingLimit)}\n\n` +
-      (warning ? `${warning}\n\n` : '') +
-      (actionButton ? `[${actionButton.label}]` : '').trim();
+    const metricLines =
+      basis === 'balance'
+        ? [
+            `Current balance      ${formatINR(currentBalance)}`,
+            `Upcoming bills       ${formatINR(upcomingBills)}`,
+            `Budget remaining     ${formatINR(budgetRemaining)}`,
+            `Safe spending limit  ${formatINR(safeSpendingLimit)}`,
+          ]
+        : basis === 'budget'
+          ? [
+              `Monthly budget       ${formatINR(budgetLimitTotal)}`,
+              `Spent this month     ${formatINR(totalSpentThisMonth)}`,
+              `Budget remaining     ${formatINR(budgetRemaining)}`,
+            ]
+          : basis === 'average'
+            ? [
+                `Usual monthly spend  ${formatINR(averageMonthlySpend)}`,
+                `Spent this month     ${formatINR(totalSpentThisMonth)}`,
+              ]
+            : [];
+
+    const text = [
+      verdictTitle,
+      verdictSubtitle,
+      metricLines.join('\n'),
+      warning ?? '',
+      actionButton ? `[${actionButton.label}]` : '',
+    ]
+      .filter((part) => part.length > 0)
+      .join('\n\n');
 
     return {
       text,
@@ -288,7 +387,36 @@ export class RuleBasedAssistantService {
       safeSpendingLimit,
       totalSpentThisMonth,
       pendingReminders,
+      hasIncome,
+      budgetLimitTotal,
+      averageMonthlySpend,
     } = snapshot;
+
+    // Expenses-only users: no balance to work from, so answer from the budget or usual spending.
+    if (!hasIncome && budgetLimitTotal > 0) {
+      return (
+        (budgetRemaining > 0
+          ? `💰 You have **${formatINR(budgetRemaining)}** left to spend this month.\n\n`
+          : `⚠️ You've used all of this month's budget.\n\n`) +
+        `• Monthly budget: ${formatINR(budgetLimitTotal)}\n` +
+        `• Spent this month: ${formatINR(totalSpentThisMonth)}\n` +
+        (pendingReminders.length > 0
+          ? `• Upcoming bills: ${formatINR(upcomingBills)} (${pendingReminders.length} pending)\n`
+          : '') +
+        `\n💡 Log your income too, and I can check your balance and bills as well.`
+      );
+    }
+    if (!hasIncome && averageMonthlySpend > 0) {
+      const left = Math.max(0, averageMonthlySpend - totalSpentThisMonth);
+      return (
+        `📊 You usually spend about **${formatINR(averageMonthlySpend)}** a month.\n\n` +
+        `• Spent this month: ${formatINR(totalSpentThisMonth)}\n` +
+        (left > 0
+          ? `• About ${formatINR(left)} more would keep you at your usual level.\n`
+          : `• You've already spent more than usual this month.\n`) +
+        `\n💡 Set a monthly budget for a clearer safe-to-spend amount.`
+      );
+    }
 
     if (currentBalance === 0 && totalSpentThisMonth === 0) {
       return (
@@ -323,10 +451,18 @@ export class RuleBasedAssistantService {
    * Generates a structured monthly spending breakdown based on authentic transactions.
    */
   async replySpendingSummary(userId: string): Promise<string> {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
-    const monthName = now.toLocaleString('default', { month: 'long' });
+    return (await this.buildSpendingSummary(userId)).text;
+  }
+
+  /** The spending breakdown as text plus a payload for the app's card (null when nothing to show). */
+  async buildSpendingSummary(
+    userId: string,
+  ): Promise<{ text: string; payload: SpendingSummaryPayload | null }> {
+    const thisMonth = monthKey();
+    const monthName = new Intl.DateTimeFormat('en-IN', {
+      month: 'long',
+      timeZone: 'Asia/Kolkata',
+    }).format(new Date());
 
     const { items } = await this.transactionsService.findAll(userId, {
       type: 'expense',
@@ -334,21 +470,18 @@ export class RuleBasedAssistantService {
       limit: ALL_TRANSACTIONS_LIMIT,
     });
 
-    const thisMonthExpenses = items.filter((t) => {
-      const d = new Date(t.date);
-      return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
-    });
+    const thisMonthExpenses = items.filter((t) => inMonth(t.date, thisMonth));
 
     if (thisMonthExpenses.length === 0) {
-      return (
+      const text =
         `📊 **No expenses recorded for ${monthName} yet!**\n\n` +
         `You haven't logged any expenses so far this month.\n\n` +
         `💡 **Quick ways to start tracking:**\n` +
         `• Tap the **+** button at the bottom to log daily expenses.\n` +
         `• Scan a paper bill or receipt using the receipt scanner.\n` +
         `• Use voice logging to add transactions hands-free.\n\n` +
-        `Once you add your expenses, I'll provide category breakdowns, top spending areas, and actionable budget insights here!`
-      );
+        `Once you add your expenses, I'll provide category breakdowns, top spending areas, and actionable budget insights here!`;
+      return { text, payload: null };
     }
 
     const totalSpent = thisMonthExpenses.reduce((sum, t) => sum + t.amount, 0);
@@ -357,7 +490,10 @@ export class RuleBasedAssistantService {
       byCategory.set(tx.category, (byCategory.get(tx.category) ?? 0) + tx.amount);
     }
 
-    const topCategories = [...byCategory.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const sortedCategories = [...byCategory.entries()].sort((a, b) => b[1] - a[1]);
+    const topCategories = sortedCategories.slice(0, SPENDING_SUMMARY_TOP);
+    const otherCategories = sortedCategories.slice(SPENDING_SUMMARY_TOP);
+    const otherAmount = otherCategories.reduce((sum, [, amt]) => sum + amt, 0);
 
     const categoryLines = topCategories
       .map(([cat, amt]) => {
@@ -366,12 +502,28 @@ export class RuleBasedAssistantService {
       })
       .join('\n');
 
-    return (
+    const text =
       `📊 **Spending Breakdown for ${monthName}:**\n\n` +
       `• **Total Spent:** ${formatINR(totalSpent)} (${thisMonthExpenses.length} transaction${thisMonthExpenses.length === 1 ? '' : 's'})\n\n` +
       `**Top Spending Categories:**\n` +
-      categoryLines
-    );
+      categoryLines;
+
+    return {
+      text,
+      payload: {
+        monthLabel: monthName,
+        month: thisMonth,
+        totalSpent,
+        transactionCount: thisMonthExpenses.length,
+        categories: topCategories.map(([category, amount]) => ({
+          category,
+          amount,
+          percent: totalSpent > 0 ? Math.round((amount / totalSpent) * 100) : 0,
+        })),
+        otherCategoryCount: otherCategories.length,
+        otherAmount,
+      },
+    };
   }
 
   async replyFoodSpend(userId: string): Promise<string> {
@@ -491,8 +643,7 @@ export class RuleBasedAssistantService {
       0,
     );
     const lines = redundant.map(
-      (s) =>
-        `• Cancel ${s.name} (save ${formatINR(subMonthly(s.amount, s.billingCycle))}/mo)`,
+      (s) => `• Cancel ${s.name} (save ${formatINR(subMonthly(s.amount, s.billingCycle))}/mo)`,
     );
     return `💡 TrackKaro Recommendation Plan:\n${lines.join('\n')}\nTotal potential monthly saving: ${formatINR(monthlySavings)}`;
   }

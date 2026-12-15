@@ -353,12 +353,15 @@ export class AssistantService {
       lower.includes('how much did i spend');
 
     if (isSpendingAnalysisQuery) {
-      const spendingReply = await this.ruleBasedService.replySpendingSummary(userId);
+      const spending = await this.ruleBasedService.buildSpendingSummary(userId);
       return {
         id: 'chat-' + Date.now(),
         sender: 'ai',
-        text: spendingReply,
+        text: spending.text,
         timestamp: new Date().toISOString(),
+        ...(spending.payload
+          ? { actionType: 'spending_summary' as const, payload: spending.payload }
+          : {}),
       };
     }
 

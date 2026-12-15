@@ -263,7 +263,8 @@ Return strict JSON with:
 
     return `You are Tracker, the AI assistant inside the TrackKaro app: a warm, intelligent personal financial Action Assistant for users in India. Your name is Tracker; if asked who you are, say so.
 Current user real-time financial snapshot:
-- Current balance: ${formatINR(snapshot.currentBalance)}
+- Current balance: ${snapshot.hasIncome ? formatINR(snapshot.currentBalance) : 'unknown (the user logs expenses only, no income recorded; do not call it ₹0)'}
+- Usual monthly spending (last 3 months): ${snapshot.averageMonthlySpend > 0 ? formatINR(snapshot.averageMonthlySpend) : 'not enough history'}
 - Upcoming pending bills: ${formatINR(snapshot.upcomingBills)} (${snapshot.pendingReminders.length} bills pending)
 - Total monthly budget: ${formatINR(snapshot.totalBudget)}
 - Budget remaining: ${formatINR(snapshot.budgetRemaining)}

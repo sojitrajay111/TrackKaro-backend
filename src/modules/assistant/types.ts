@@ -7,11 +7,37 @@ export type ChatActionType =
   | 'expense_added'
   | 'savings_summary'
   | 'affordability_check'
-  | 'subscription_action';
+  | 'subscription_action'
+  | 'spending_summary';
+
+/** Structured spending breakdown so the app can draw a card instead of markdown text. */
+export interface SpendingSummaryPayload {
+  /** English month name, e.g. "December" (kept for older app builds). */
+  monthLabel: string;
+  /** "YYYY-MM" in India time; the app formats it in the user's language. */
+  month: string;
+  totalSpent: number;
+  transactionCount: number;
+  /** Top categories by amount, biggest first. */
+  categories: Array<{ category: string; amount: number; percent: number }>;
+  /** Categories beyond the top list, and what they add up to (so the rows sum to the total). */
+  otherCategoryCount: number;
+  otherAmount: number;
+}
+
+/**
+ * What an affordability answer was based on, from best to weakest data:
+ * - balance: recorded income exists, so balance − bills and the budget both count
+ * - budget:  no income recorded, but monthly budgets are set
+ * - average: no income and no budgets; compared with the usual monthly spending
+ * - none:    not enough data to answer
+ */
+export type AffordabilityBasis = 'balance' | 'budget' | 'average' | 'none';
 
 export interface AffordabilityPayload {
   item: string;
   requestedAmount: number;
+  basis: AffordabilityBasis;
   verdict: 'safe' | 'caution' | 'danger';
   verdictTitle: string;
   verdictSubtitle: string;
@@ -20,6 +46,9 @@ export interface AffordabilityPayload {
     upcomingBills: number;
     budgetRemaining: number;
     safeSpendingLimit: number;
+    monthlyBudget: number;
+    spentThisMonth: number;
+    averageMonthlySpend: number;
   };
   warning?: string;
   actionButton?: {
@@ -62,6 +91,12 @@ export interface SmartParseResult {
 }
 
 export interface FinancialSnapshot {
+  /** False when the user only logs expenses: then currentBalance means nothing. */
+  hasIncome: boolean;
+  /** Sum of the user's own monthly budget limits (0 when none are set). */
+  budgetLimitTotal: number;
+  /** Average spend of the last 3 calendar months that have any expense (0 without history). */
+  averageMonthlySpend: number;
   currentBalance: number;
   upcomingBills: number;
   totalBudget: number;
