@@ -131,16 +131,17 @@ export class SubscriptionsService {
   async sumRedundantMonthlyEquivalent(userId: string): Promise<number> {
     const docs = await this.subscriptionModel.find({ userId }).exec();
     const redundant = this.withComputedRedundancy(docs).filter((s) => s.isRedundant);
-    const minor = redundant.reduce(
+    const rupees = redundant.reduce(
       (acc, sub) => acc + sub.annualCost / MONTHS_PER_YEAR,
       0,
     );
-    return Math.round(minor);
+    return Math.round(rupees);
   }
 
   /** Flags overlapping subscriptions within the same category — real detection based on the
    * user's own data, rather than trusting a client-supplied flag at creation time. Within each
-   * category with more than one active subscription, every one except the cheapest is flagged. */
+   * category with more than one active subscription, every one except the cheapest is flagged.
+   * "Cheapest" compares the yearly cost, so a ₹1,200/yr plan beats a ₹199/mo one. */
   private withComputedRedundancy(docs: SubscriptionDocument[]): PublicSubscription[] {
     const byCategory = new Map<string, SubscriptionDocument[]>();
     for (const doc of docs) {
@@ -153,7 +154,7 @@ export class SubscriptionsService {
     const redundantIds = new Set<string>();
     for (const group of byCategory.values()) {
       if (group.length < 2) continue;
-      const cheapest = group.reduce((min, s) => (s.amountMinor < min.amountMinor ? s : min));
+      const cheapest = group.reduce((min, s) => (s.annualCostMinor < min.annualCostMinor ? s : min));
       for (const sub of group) {
         if (sub._id.toString() !== cheapest._id.toString()) {
           redundantIds.add(sub._id.toString());

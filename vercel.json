@@ -11,5 +11,10 @@
       "src": "/(.*)",
       "dest": "/api/$1"
     }
-  ]
+  ],
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 60
+    }
+  }
 }

@@ -21,6 +21,7 @@ const OWN_VERCEL_ORIGIN = /^https:\/\/track-?karo[a-z0-9-]*\.vercel\.app$/;
 
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from '@/common/filters/http-exception.filter';
+import { requestContext } from '@/common/http/request-context';
 import { AppConfig } from '@/config/configuration';
 
 let cachedApp: INestApplication | null = null;
@@ -43,6 +44,7 @@ export async function bootstrapApp(): Promise<INestApplication> {
   // address and all users would share one rate-limit bucket. Vercel sets X-Forwarded-For itself.
   if (process.env.VERCEL) app.set('trust proxy', true);
 
+  app.use(requestContext);
   app.use(helmet());
   const configuredOrigins = config.get('corsOrigins', { infer: true }) ?? [];
   app.enableCors({

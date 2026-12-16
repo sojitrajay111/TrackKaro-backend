@@ -6,7 +6,9 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import { Response } from 'express';
+import { Request, Response } from 'express';
+
+import { getRequestId } from '@/common/http/request-context';
 
 interface ErrorEnvelope {
   success: false;
@@ -14,6 +16,8 @@ interface ErrorEnvelope {
     code: string;
     message: string;
     details?: unknown;
+    /** Matches the X-Request-Id header and the server log line, for support requests. */
+    requestId?: string;
   };
 }
 
@@ -29,6 +33,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
+    const requestId = getRequestId(ctx.getRequest<Request>());
 
     const status =
       exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
@@ -38,6 +43,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       error: {
         code: HttpStatus[status] ?? 'INTERNAL_SERVER_ERROR',
         message: 'Something went wrong. Please try again.',
+        ...(requestId ? { requestId } : {}),
       },
     };
 
@@ -59,7 +65,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
         }
       }
     } else {
-      this.logger.error(exception instanceof Error ? exception.stack : exception);
+      this.logger.error(
+        `[${requestId ?? 'no-request-id'}] ${exception instanceof Error ? exception.stack : String(exception)}`,
+      );
     }
 
     response.status(status).json(envelope);

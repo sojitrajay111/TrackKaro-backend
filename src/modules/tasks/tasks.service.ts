@@ -58,8 +58,16 @@ export class TasksService {
       }
     }
 
+    // Mongoose drops `undefined` from an update, so fields being cleared (blank notes, a reopened
+    // task's completedAt) go through $unset; otherwise the old value would survive.
+    const $set: Record<string, unknown> = {};
+    const $unset: Record<string, 1> = {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) $unset[key] = 1;
+      else $set[key] = value;
+    }
     const doc = await this.taskModel
-      .findOneAndUpdate({ _id: id, userId }, patch, { new: true })
+      .findOneAndUpdate({ _id: id, userId }, { $set, ...(Object.keys($unset).length ? { $unset } : {}) }, { new: true })
       .exec();
     if (!doc) throw new NotFoundException('Task not found');
     return this.toPublic(doc);
