@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 
 import { CurrentUser, CurrentUserPayload } from '@/common/decorators/current-user.decorator';
 import { ParseObjectIdPipe } from '@/common/pipes/parse-object-id.pipe';
@@ -20,6 +21,9 @@ import { UpdateGroupDto } from './dto/update-group.dto';
 import { UpdateGroupExpenseDto } from './dto/update-group-expense.dto';
 import { RecordSettlementDto } from './dto/record-settlement.dto';
 import { GroupsService } from './groups.service';
+
+/** Invite lookups are the only way in to someone else's group, so keep guessing slow. */
+const INVITE_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
 
 @Controller('groups')
 export class GroupsController {
@@ -35,11 +39,13 @@ export class GroupsController {
     return this.groupsService.getPendingConfirmations(user.userId);
   }
 
+  @Throttle(INVITE_THROTTLE)
   @Get('invite/:code')
   previewInvite(@Param('code') code: string) {
     return this.groupsService.previewInvite(code);
   }
 
+  @Throttle(INVITE_THROTTLE)
   @Post('join')
   join(@CurrentUser() user: CurrentUserPayload, @Body() dto: JoinGroupDto) {
     return this.groupsService.joinGroup(user.userId, dto);

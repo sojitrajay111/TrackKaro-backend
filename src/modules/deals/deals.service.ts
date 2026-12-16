@@ -1,10 +1,4 @@
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-  OnModuleDestroy,
-  OnModuleInit,
-} from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -25,9 +19,8 @@ import { Deal, DealDocument } from './schemas/deal.schema';
 import { DealsEngineMode, PublicDeal, UserFinancialProfile } from './types';
 
 @Injectable()
-export class DealsService implements OnModuleInit, OnModuleDestroy {
+export class DealsService {
   private readonly logger = new Logger(DealsService.name);
-  private priceCrawlerTimer?: NodeJS.Timeout;
 
   constructor(
     @InjectModel(Deal.name) private readonly dealModel: Model<DealDocument>,
@@ -41,42 +34,43 @@ export class DealsService implements OnModuleInit, OnModuleDestroy {
     private readonly usersService: UsersService,
   ) {}
 
-  onModuleInit() {
-    // Initial crawler check 60 seconds after bootstrap, then every 3 hours
-    setTimeout(() => {
-      void this.checkTrackedDealsForPriceDrops().catch(() => {});
-    }, 60000);
-
-    this.priceCrawlerTimer = setInterval(
-      () => {
-        void this.checkTrackedDealsForPriceDrops().catch(() => {});
-      },
-      3 * 60 * 60 * 1000,
-    );
-  }
-
-  onModuleDestroy() {
-    if (this.priceCrawlerTimer) {
-      clearInterval(this.priceCrawlerTimer);
-    }
-  }
-
+  /**
+   * Run only by the daily Vercel Cron (`GET /deals/check-tracked`, guarded by CRON_SECRET); there
+   * are no in-process timers, which would repeat alerts on every warm instance.
+   * Alerts once per price: a deal alerts when it is at/below target and below the last alerted price.
+   */
   async checkTrackedDealsForPriceDrops(): Promise<{ checked: number; dropsFound: number }> {
     const trackedDeals = await this.dealModel.find({ tracked: true }).exec();
     let dropsFound = 0;
 
     for (const deal of trackedDeals) {
-      if (!deal.targetPriceMinor) continue;
-      if (deal.currentPriceMinor <= deal.targetPriceMinor) {
-        await this.notificationsService.create(deal.userId.toString(), {
-          title: `🔔 Price Drop: ${deal.platform}`,
-          message: `${deal.title} is now available at ${formatINR(toMajorUnits(deal.finalPriceMinor))}! Below your target price of ${formatINR(toMajorUnits(deal.targetPriceMinor))}.`,
-          type: 'price_drop',
-          entityType: 'deal',
-          entityId: deal._id.toString(),
-        });
-        dropsFound++;
-      }
+      const targetMinor = deal.targetPriceMinor;
+      if (!targetMinor || !shouldAlertPriceDrop(deal)) continue;
+
+      // Claim the alert first, atomically, so two overlapping runs can't both send it.
+      const claimed = await this.dealModel
+        .updateOne(
+          {
+            _id: deal._id,
+            tracked: true,
+            $or: [
+              { lastAlertedPriceMinor: { $exists: false } },
+              { lastAlertedPriceMinor: { $gt: deal.currentPriceMinor } },
+            ],
+          },
+          { $set: { lastAlertedPriceMinor: deal.currentPriceMinor } },
+        )
+        .exec();
+      if (claimed.modifiedCount === 0) continue;
+
+      await this.notificationsService.create(deal.userId.toString(), {
+        title: `🔔 Price Drop: ${deal.platform}`,
+        message: `${deal.title} is now available at ${formatINR(toMajorUnits(deal.finalPriceMinor))}! Below your target price of ${formatINR(toMajorUnits(targetMinor))}.`,
+        type: 'price_drop',
+        entityType: 'deal',
+        entityId: deal._id.toString(),
+      });
+      dropsFound++;
     }
 
     this.logger.log(
@@ -151,11 +145,17 @@ export class DealsService implements OnModuleInit, OnModuleDestroy {
     deal.tracked = !deal.tracked;
     deal.targetPriceMinor =
       targetPrice !== undefined ? toMinorUnits(targetPrice) : deal.currentPriceMinor;
+    // Start fresh: the price it is at right now doesn't count as a drop.
+    deal.lastAlertedPriceMinor = deal.tracked ? deal.currentPriceMinor : undefined;
     await deal.save();
     return this.toPublic(deal);
   }
 
   async simulateDrop(userId: string, id: string, targetPrice?: number): Promise<PublicDeal> {
+    // Test tool only: it rewrites the stored price, which must never happen to real users' deals.
+    if (this.configService.get('isProduction', { infer: true })) {
+      throw new ForbiddenException('Price-drop simulation is disabled in production');
+    }
     const deal = await this.dealModel.findOne({ _id: id, userId }).exec();
     if (!deal) throw new NotFoundException('Deal not found');
 
@@ -700,4 +700,19 @@ export class DealsService implements OnModuleInit, OnModuleDestroy {
       confidence: doc.confidence,
     };
   }
+}
+
+/**
+ * A tracked deal alerts when its price is at or below the target and lower than the price it last
+ * alerted at (so the same price never alerts twice; a further drop alerts again).
+ */
+export function shouldAlertPriceDrop(deal: {
+  tracked?: boolean;
+  currentPriceMinor: number;
+  targetPriceMinor?: number;
+  lastAlertedPriceMinor?: number;
+}): boolean {
+  if (!deal.tracked || !deal.targetPriceMinor) return false;
+  if (deal.currentPriceMinor > deal.targetPriceMinor) return false;
+  return deal.lastAlertedPriceMinor === undefined || deal.currentPriceMinor < deal.lastAlertedPriceMinor;
 }

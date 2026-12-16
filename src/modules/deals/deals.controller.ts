@@ -7,10 +7,12 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 
 import { CurrentUser, CurrentUserPayload } from '@/common/decorators/current-user.decorator';
 import { Public } from '@/common/decorators/public.decorator';
+import { CronSecretGuard } from '@/common/guards/cron-secret.guard';
 import { ParseObjectIdPipe } from '@/common/pipes/parse-object-id.pipe';
 import { DealsService } from './deals.service';
 import { TrackDealDto } from './dto/track-deal.dto';
@@ -97,6 +99,7 @@ export class DealsController {
     return this.dealsService.toggleTrack(user.userId, id, dto.targetPrice);
   }
 
+  /** Test tool: fakes a price drop. Refused in production (see DealsService#simulateDrop). */
   @Post(':id/simulate-drop')
   simulateDrop(
     @CurrentUser() user: CurrentUserPayload,
@@ -106,7 +109,9 @@ export class DealsController {
     return this.dealsService.simulateDrop(user.userId, id, dto.targetPrice);
   }
 
+  /** Daily Vercel Cron job (vercel.json). No user JWT, but it must carry CRON_SECRET. */
   @Public()
+  @UseGuards(CronSecretGuard)
   @Get('check-tracked')
   @Post('check-tracked')
   checkTracked() {

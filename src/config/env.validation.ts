@@ -69,6 +69,11 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   FIREBASE_PRIVATE_KEY?: string;
+
+  /** Vercel Cron sends it as a Bearer token; without it /deals/check-tracked refuses every call. */
+  @IsOptional()
+  @IsString()
+  CRON_SECRET?: string;
 }
 
 /** Validates process.env at bootstrap so a misconfigured deploy fails fast instead of at first request. */

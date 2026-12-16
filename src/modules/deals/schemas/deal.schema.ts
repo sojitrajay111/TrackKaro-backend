@@ -59,6 +59,10 @@ export class Deal {
   @Prop()
   targetPriceMinor?: number;
 
+  /** Price (paise) the last price-drop alert was sent at; the cron only alerts again below it. */
+  @Prop()
+  lastAlertedPriceMinor?: number;
+
   @Prop()
   dealUrl?: string;
 

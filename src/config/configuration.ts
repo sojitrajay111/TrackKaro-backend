@@ -1,5 +1,9 @@
 export interface AppConfig {
   port: number;
+  /** True on Vercel or with NODE_ENV=production; turns off test-only routes. */
+  isProduction: boolean;
+  /** Shared secret Vercel Cron sends as `Authorization: Bearer <secret>`. Empty = cron routes refuse. */
+  cronSecret: string;
   mongoUri: string;
   jwt: {
     accessSecret: string;
@@ -37,6 +41,8 @@ export interface AppConfig {
 
 export default (): AppConfig => ({
   port: parseInt(process.env.PORT ?? '4000', 10),
+  isProduction: process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL),
+  cronSecret: process.env.CRON_SECRET ?? '',
   mongoUri: process.env.MONGO_URI ?? 'mongodb://localhost:27017/trackkaro',
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET ?? '',

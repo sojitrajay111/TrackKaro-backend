@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { randomInt, randomUUID } from 'crypto';
 
 import {
   BadRequestException,
@@ -29,6 +29,19 @@ import { ExpenseGroup, ExpenseGroupDocument } from './schemas/expense-group.sche
 import { GroupExpense, GroupExpenseDocument } from './schemas/group-expense.schema';
 import { localDateKey } from '@/common/date/local-date.util';
 
+const INVITE_CODE_PREFIX = 'TK';
+const INVITE_CODE_RANDOM_LENGTH = 8;
+/** No 0/O or 1/I/L, so codes read out loud or typed by hand don't get mixed up. */
+const INVITE_CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const STRONG_INVITE_CODE = new RegExp(
+  `^${INVITE_CODE_PREFIX}[${INVITE_CODE_CHARS}]{${INVITE_CODE_RANDOM_LENGTH}}$`,
+);
+
+/** True for the current 10-character format; old 6-character codes were guessable. */
+export function isStrongInviteCode(code: string | undefined | null): boolean {
+  return typeof code === 'string' && STRONG_INVITE_CODE.test(code);
+}
+
 /** Best-effort default so the confirm sheet doesn't start on "Other" — the user can still pick
  * any category before confirming. */
 const GROUP_CATEGORY_SUGGESTION: Record<string, CategoryName> = {
@@ -57,6 +70,8 @@ export interface PublicGroupExpenseSplit {
 
 export interface PublicGroupExpense {
   id: string;
+  /** The caller may edit or delete it (group owner, or the person who added it). */
+  canEdit: boolean;
   groupId: string;
   title: string;
   totalAmount: number;
@@ -151,11 +166,19 @@ export class GroupsService {
     return { label: (memberName) => (isYou(memberName) ? youName : memberName), actor: actorName };
   }
 
+  /** "TK" + 8 characters from a cryptographic RNG: about 1.1 trillion codes, not guessable. */
   private generateInviteCode(): string {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let code = 'TK';
-    for (let i = 0; i < 4; i++) {
-      code += chars.charAt(Math.floor(Math.random() * chars.length));
+    let code = INVITE_CODE_PREFIX;
+    for (let i = 0; i < INVITE_CODE_RANDOM_LENGTH; i++) {
+      code += INVITE_CODE_CHARS.charAt(randomInt(INVITE_CODE_CHARS.length));
+    }
+    return code;
+  }
+
+  private async generateUniqueInviteCode(): Promise<string> {
+    let code = this.generateInviteCode();
+    while (await this.groupModel.exists({ inviteCode: code })) {
+      code = this.generateInviteCode();
     }
     return code;
   }
@@ -204,10 +227,10 @@ export class GroupsService {
 
     if (groups.length === 0) return [];
 
-    // Ensure all groups have an invite code
+    // Every group gets a strong invite code; old short (guessable) codes are replaced here.
     for (const group of groups) {
-      if (!group.inviteCode) {
-        group.inviteCode = this.generateInviteCode();
+      if (!isStrongInviteCode(group.inviteCode)) {
+        group.inviteCode = await this.generateUniqueInviteCode();
         await group.save();
       }
     }
@@ -229,10 +252,7 @@ export class GroupsService {
 
   async create(userId: string, dto: CreateGroupDto): Promise<PublicExpenseGroup> {
     const userObjId = new Types.ObjectId(userId);
-    let inviteCode = this.generateInviteCode();
-    while (await this.groupModel.findOne({ inviteCode }).exec()) {
-      inviteCode = this.generateInviteCode();
-    }
+    const inviteCode = await this.generateUniqueInviteCode();
 
     const members = dto.members.map((m) => {
       const isOwnerMember = m.name.trim().toLowerCase() === 'you';
@@ -268,6 +288,8 @@ export class GroupsService {
 
   async previewInvite(inviteCode: string): Promise<GroupInvitePreview> {
     const cleanCode = inviteCode.trim().toUpperCase();
+    // Old short codes are no longer accepted, even if a group still has one stored.
+    if (!isStrongInviteCode(cleanCode)) throw new NotFoundException('Invalid or expired invite code');
     const group = await this.groupModel.findOne({ inviteCode: cleanCode }).exec();
     if (!group) throw new NotFoundException('Invalid or expired invite code');
 
@@ -286,6 +308,7 @@ export class GroupsService {
 
   async joinGroup(userId: string, dto: JoinGroupDto): Promise<PublicExpenseGroup> {
     const cleanCode = dto.inviteCode.trim().toUpperCase();
+    if (!isStrongInviteCode(cleanCode)) throw new NotFoundException('Invalid or expired invite code');
     const group = await this.groupModel.findOne({ inviteCode: cleanCode }).exec();
     if (!group) throw new NotFoundException('Invalid or expired invite code');
 
@@ -405,8 +428,8 @@ export class GroupsService {
       group.members = newMembers as any;
     }
 
-    if (!group.inviteCode) {
-      group.inviteCode = this.generateInviteCode();
+    if (!isStrongInviteCode(group.inviteCode)) {
+      group.inviteCode = await this.generateUniqueInviteCode();
     }
 
     await group.save();
@@ -500,6 +523,7 @@ export class GroupsService {
     if (!expense) {
       throw new NotFoundException('Expense not found');
     }
+    this.assertCanModifyExpense(group, expense, userId);
 
     const memberNames = new Set(group.members.map((m) => m.name));
     if (dto.paidBy && !memberNames.has(dto.paidBy)) {
@@ -648,6 +672,8 @@ export class GroupsService {
     if (!expense) {
       throw new NotFoundException('Expense not found');
     }
+    // Deleting also removes members' confirmed copies, so only the owner or the adder may do it.
+    this.assertCanModifyExpense(group, expense, userId);
 
     const title = expense.title;
     const amount = toMajorUnits(expense.totalAmountMinor);
@@ -879,6 +905,28 @@ export class GroupsService {
     return group;
   }
 
+  /** Group owner or whoever added the expense. Other members can view it but not change it. */
+  private canModifyExpense(
+    group: ExpenseGroupDocument,
+    expense: GroupExpenseDocument,
+    userId: string,
+  ): boolean {
+    const userObjId = new Types.ObjectId(userId);
+    return group.userId.equals(userObjId) || Boolean(expense.userId?.equals(userObjId));
+  }
+
+  private assertCanModifyExpense(
+    group: ExpenseGroupDocument,
+    expense: GroupExpenseDocument,
+    userId: string,
+  ): void {
+    if (!this.canModifyExpense(group, expense, userId)) {
+      throw new ForbiddenException(
+        'Only the group owner or the person who added this expense can change it',
+      );
+    }
+  }
+
   private assemble(
     group: ExpenseGroupDocument,
     expenses: GroupExpenseDocument[],
@@ -913,15 +961,19 @@ export class GroupsService {
           (isOwner && m.name.toLowerCase() === 'you'),
         ),
       })),
-      expenses: expenses.map((e) => this.toPublicExpense(e)),
+      expenses: expenses.map((e) =>
+        this.toPublicExpense(e, currentUserId ? this.canModifyExpense(group, e, currentUserId) : false),
+      ),
       createdAt: group.createdAt.toISOString().split('T')[0],
       simplifyDebts: group.simplifyDebts !== false,
     };
   }
 
-  private toPublicExpense(doc: GroupExpenseDocument): PublicGroupExpense {
+  /** `canEdit` defaults to true: the single-expense responses go to the person who just added or changed it. */
+  private toPublicExpense(doc: GroupExpenseDocument, canEdit = true): PublicGroupExpense {
     return {
       id: doc._id.toString(),
+      canEdit,
       groupId: doc.groupId.toString(),
       title: doc.title,
       totalAmount: toMajorUnits(doc.totalAmountMinor),
