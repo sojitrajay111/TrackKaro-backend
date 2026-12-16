@@ -174,6 +174,43 @@ export class TransactionsService {
     await doc.deleteOne();
   }
 
+  /**
+   * Totals per category, computed in MongoDB so every transaction counts (no page limit).
+   * `month` is "YYYY-MM" (match on the date string's prefix, i.e. the calendar day the user
+   * picked, not a UTC conversion). Amounts are rupees.
+   */
+  async categoryTotals(
+    userId: string,
+    filter: { type: Transaction['type']; month?: string; category?: string },
+  ): Promise<{ category: string; total: number; count: number }[]> {
+    const match: FilterQuery<TransactionDocument> = {
+      userId: new Types.ObjectId(userId),
+      type: filter.type,
+    };
+    if (filter.month) match.date = { $regex: `^${filter.month.replace(/[^0-9-]/g, '')}` };
+    if (filter.category) match.category = filter.category;
+
+    const rows = await this.transactionModel
+      .aggregate<{ _id: string; totalMinor: number; count: number }>([
+        { $match: match },
+        { $group: { _id: '$category', totalMinor: { $sum: '$amountMinor' }, count: { $sum: 1 } } },
+      ])
+      .exec();
+    return rows.map((r) => ({ category: r._id, total: toMajorUnits(r.totalMinor), count: r.count }));
+  }
+
+  /** All-time income and expense totals in rupees. */
+  async typeTotals(userId: string): Promise<{ income: number; expense: number }> {
+    const rows = await this.transactionModel
+      .aggregate<{ _id: string; totalMinor: number }>([
+        { $match: { userId: new Types.ObjectId(userId) } },
+        { $group: { _id: '$type', totalMinor: { $sum: '$amountMinor' } } },
+      ])
+      .exec();
+    const get = (type: string) => toMajorUnits(rows.find((r) => r._id === type)?.totalMinor ?? 0);
+    return { income: get('income'), expense: get('expense') };
+  }
+
   async deleteAllForUser(userId: string): Promise<void> {
     if (!userId) {
       throw new UnauthorizedException('User authentication required');

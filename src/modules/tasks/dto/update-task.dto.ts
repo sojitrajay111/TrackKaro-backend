@@ -1,4 +1,4 @@
-import { IsIn, IsISO8601, IsOptional, IsString, Matches, MinLength, ValidateIf } from 'class-validator';
+import { IsIn, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 
 import {
   TASK_PRIORITIES,
@@ -8,19 +8,22 @@ import {
   TaskScope,
   TaskStatus,
 } from '../schemas/task.schema';
+import { IsDateKey } from '@/common/validators/is-date-key.decorator';
 
 export class UpdateTaskDto {
   @IsOptional()
   @IsString()
   @MinLength(1)
+  @MaxLength(100)
   title?: string;
 
   @IsOptional()
-  @IsISO8601({ strict: false })
+  @IsDateKey()
   dueDate?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   notes?: string;
 
   @IsOptional()

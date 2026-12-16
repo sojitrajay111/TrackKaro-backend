@@ -10,13 +10,25 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     super();
   }
 
-  canActivate(context: ExecutionContext) {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) return true;
+    if (isPublic) {
+      // Public routes still see who is calling when a token is sent (e.g. deal search links the
+      // search to the user); a missing, bad or expired token just means "anonymous" here.
+      const req = context.switchToHttp().getRequest<{ headers?: Record<string, unknown> }>();
+      if (req?.headers?.authorization) {
+        try {
+          await super.canActivate(context);
+        } catch {
+          // anonymous
+        }
+      }
+      return true;
+    }
 
-    return super.canActivate(context);
+    return (await super.canActivate(context)) as boolean;
   }
 }

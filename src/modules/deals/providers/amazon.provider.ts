@@ -11,6 +11,7 @@ import {
   DealsSearchResult,
   ProviderDealResult,
 } from './deals-provider.interface';
+import { OUTBOUND_TIMEOUT_MS } from '@/common/http/timeouts';
 
 interface RapidApiAmazonProduct {
   asin: string;
@@ -88,6 +89,7 @@ export class AmazonDealsProvider implements DealsProvider {
       const page = Math.max(1, Math.min(MAX_PAGE, Math.floor(context.page ?? 1)));
       const url = `https://real-time-amazon-data.p.rapidapi.com/search?query=${encodeURIComponent(query)}&country=IN&page=${page}`;
       const response = await fetch(url, {
+        signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
         headers: {
           'x-rapidapi-key': rapidApiKey ?? '',
           'x-rapidapi-host': 'real-time-amazon-data.p.rapidapi.com',

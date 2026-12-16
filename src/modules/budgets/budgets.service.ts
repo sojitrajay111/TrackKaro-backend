@@ -1,3 +1,4 @@
+import { localDateKey } from '@/common/date/local-date.util';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -66,8 +67,8 @@ export class BudgetsService {
     const budget = await this.budgetModel.findOne({ userId, category }).exec();
     if (!budget || budget.limitMinor <= 0) return;
 
-    const now = new Date();
-    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    // India-time month: in UTC the 1st doesn't start until 05:30 IST.
+    const currentMonth = localDateKey().slice(0, 7);
 
     const [agg] = await this.transactionModel.aggregate<{ total: number }>([
       {

@@ -1,8 +1,9 @@
-import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class SmartParseDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(4000)
   text!: string;
 
   @IsOptional()

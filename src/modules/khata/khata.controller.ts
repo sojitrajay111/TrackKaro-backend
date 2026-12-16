@@ -14,6 +14,7 @@ import {
 import { CurrentUser, CurrentUserPayload } from '@/common/decorators/current-user.decorator';
 import { ParseObjectIdPipe } from '@/common/pipes/parse-object-id.pipe';
 import { CreateKhataEntryDto } from './dto/create-khata-entry.dto';
+import { QueryKhataDto } from './dto/query-khata.dto';
 import { SettleAllDto } from './dto/settle-all.dto';
 import { UpdateKhataEntryDto } from './dto/update-khata-entry.dto';
 import { KhataService } from './khata.service';
@@ -25,7 +26,7 @@ export class KhataController {
   @Get()
   findAll(
     @CurrentUser() user: CurrentUserPayload,
-    @Query() query?: { page?: number; limit?: number; status?: string },
+    @Query() query: QueryKhataDto,
   ) {
     return this.khataService.findAll(user.userId, query);
   }

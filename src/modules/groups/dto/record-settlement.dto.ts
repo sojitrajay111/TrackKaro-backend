@@ -1,12 +1,14 @@
-import { IsNumber, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
+import { IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class RecordSettlementDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(100)
   fromMember!: string;
 
   @IsString()
   @MinLength(1)
+  @MaxLength(100)
   toMember!: string;
 
   /** Rupees — converted to integer paise at the service boundary. */
@@ -17,5 +19,6 @@ export class RecordSettlementDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   notes?: string;
 }

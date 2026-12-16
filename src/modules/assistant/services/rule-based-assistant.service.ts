@@ -19,7 +19,6 @@ import {
 import { localDateKey } from '@/common/date/local-date.util';
 
 const TOP_CATEGORY_COUNT = 4;
-const ALL_TRANSACTIONS_LIMIT = 1000;
 const SPENDING_SUMMARY_TOP = 5;
 
 /**
@@ -32,7 +31,6 @@ function monthKey(back = 0, now = new Date()): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-const inMonth = (date: string, key: string) => String(date ?? '').slice(0, 7) === key;
 
 @Injectable()
 export class RuleBasedAssistantService {
@@ -54,24 +52,20 @@ export class RuleBasedAssistantService {
   async getFinancialSnapshot(userId: string): Promise<FinancialSnapshot> {
     const thisMonth = monthKey();
 
-    const { items: allTx } = await this.transactionsService.findAll(userId, {
-      page: 1,
-      limit: ALL_TRANSACTIONS_LIMIT,
-    });
-
-    const incomeTx = allTx.filter((t) => t.type === 'income');
-    const totalIncomeAllTime = incomeTx.reduce((sum, t) => sum + t.amount, 0);
-
-    const expenseTx = allTx.filter((t) => t.type === 'expense');
-    const totalExpenseAllTime = expenseTx.reduce((sum, t) => sum + t.amount, 0);
-
-    // Current month expenses
-    const thisMonthExpenses = expenseTx.filter((t) => inMonth(t.date, thisMonth));
-    const totalSpentThisMonth = thisMonthExpenses.reduce((sum, t) => sum + t.amount, 0);
-
-    // Current month income
-    const thisMonthIncome = incomeTx.filter((t) => inMonth(t.date, thisMonth));
-    const totalIncomeThisMonth = thisMonthIncome.reduce((sum, t) => sum + t.amount, 0);
+    // Totalled in the database so every transaction counts, however many there are.
+    const sum = (rows: { total: number }[]) => rows.reduce((acc, r) => acc + r.total, 0);
+    const [allTime, monthExpense, monthIncome, ...previousMonths] = await Promise.all([
+      this.transactionsService.typeTotals(userId),
+      this.transactionsService.categoryTotals(userId, { type: 'expense', month: thisMonth }),
+      this.transactionsService.categoryTotals(userId, { type: 'income', month: thisMonth }),
+      ...[1, 2, 3].map((back) =>
+        this.transactionsService.categoryTotals(userId, { type: 'expense', month: monthKey(back) }),
+      ),
+    ]);
+    const totalIncomeAllTime = allTime.income;
+    const totalExpenseAllTime = allTime.expense;
+    const totalSpentThisMonth = sum(monthExpense);
+    const totalIncomeThisMonth = sum(monthIncome);
 
     // Budgets
     const budgets = await this.budgetsService.findAll(userId);
@@ -99,14 +93,7 @@ export class RuleBasedAssistantService {
         : availableAfterBills;
 
     // Usual monthly spending: the last 3 calendar months that have any expense.
-    const monthTotals: number[] = [];
-    for (let back = 1; back <= 3; back++) {
-      const key = monthKey(back);
-      const total = expenseTx
-        .filter((t) => inMonth(t.date, key))
-        .reduce((sum, t) => sum + t.amount, 0);
-      if (total > 0) monthTotals.push(total);
-    }
+    const monthTotals = previousMonths.map(sum).filter((total) => total > 0);
     const averageMonthlySpend =
       monthTotals.length > 0
         ? Math.round(monthTotals.reduce((a, b) => a + b, 0) / monthTotals.length)
@@ -464,15 +451,13 @@ export class RuleBasedAssistantService {
       timeZone: 'Asia/Kolkata',
     }).format(new Date());
 
-    const { items } = await this.transactionsService.findAll(userId, {
+    const monthRows = await this.transactionsService.categoryTotals(userId, {
       type: 'expense',
-      page: 1,
-      limit: ALL_TRANSACTIONS_LIMIT,
+      month: thisMonth,
     });
+    const transactionCount = monthRows.reduce((acc, r) => acc + r.count, 0);
 
-    const thisMonthExpenses = items.filter((t) => inMonth(t.date, thisMonth));
-
-    if (thisMonthExpenses.length === 0) {
+    if (transactionCount === 0) {
       const text =
         `📊 **No expenses recorded for ${monthName} yet!**\n\n` +
         `You haven't logged any expenses so far this month.\n\n` +
@@ -484,13 +469,10 @@ export class RuleBasedAssistantService {
       return { text, payload: null };
     }
 
-    const totalSpent = thisMonthExpenses.reduce((sum, t) => sum + t.amount, 0);
-    const byCategory = new Map<string, number>();
-    for (const tx of thisMonthExpenses) {
-      byCategory.set(tx.category, (byCategory.get(tx.category) ?? 0) + tx.amount);
-    }
-
-    const sortedCategories = [...byCategory.entries()].sort((a, b) => b[1] - a[1]);
+    const totalSpent = monthRows.reduce((acc, r) => acc + r.total, 0);
+    const sortedCategories = monthRows
+      .map((r): [string, number] => [r.category, r.total])
+      .sort((a, b) => b[1] - a[1]);
     const topCategories = sortedCategories.slice(0, SPENDING_SUMMARY_TOP);
     const otherCategories = sortedCategories.slice(SPENDING_SUMMARY_TOP);
     const otherAmount = otherCategories.reduce((sum, [, amt]) => sum + amt, 0);
@@ -504,7 +486,7 @@ export class RuleBasedAssistantService {
 
     const text =
       `📊 **Spending Breakdown for ${monthName}:**\n\n` +
-      `• **Total Spent:** ${formatINR(totalSpent)} (${thisMonthExpenses.length} transaction${thisMonthExpenses.length === 1 ? '' : 's'})\n\n` +
+      `• **Total Spent:** ${formatINR(totalSpent)} (${transactionCount} transaction${transactionCount === 1 ? '' : 's'})\n\n` +
       `**Top Spending Categories:**\n` +
       categoryLines;
 
@@ -514,7 +496,7 @@ export class RuleBasedAssistantService {
         monthLabel: monthName,
         month: thisMonth,
         totalSpent,
-        transactionCount: thisMonthExpenses.length,
+        transactionCount: transactionCount,
         categories: topCategories.map(([category, amount]) => ({
           category,
           amount,
@@ -527,30 +509,24 @@ export class RuleBasedAssistantService {
   }
 
   async replyFoodSpend(userId: string): Promise<string> {
-    const { items, total } = await this.transactionsService.findAll(userId, {
-      category: 'Food',
+    const [food] = await this.transactionsService.categoryTotals(userId, {
       type: 'expense',
-      page: 1,
-      limit: ALL_TRANSACTIONS_LIMIT,
+      category: 'Food',
     });
+    const total = food?.count ?? 0;
     if (total === 0) return "You haven't recorded any Food expenses yet.";
-    const foodSpent = items.reduce((acc, tx) => acc + tx.amount, 0);
+    const foodSpent = food.total;
     return `📊 You have spent ${formatINR(foodSpent)} on Food across ${total} transaction${total === 1 ? '' : 's'}.`;
   }
 
   async replyTopCategories(userId: string): Promise<string> {
-    const { items } = await this.transactionsService.findAll(userId, {
-      type: 'expense',
-      page: 1,
-      limit: ALL_TRANSACTIONS_LIMIT,
-    });
-    if (items.length === 0) return "You haven't recorded any expenses yet.";
+    const rows = await this.transactionsService.categoryTotals(userId, { type: 'expense' });
+    if (rows.length === 0) return "You haven't recorded any expenses yet.";
 
-    const byCategory = new Map<string, number>();
-    for (const tx of items) {
-      byCategory.set(tx.category, (byCategory.get(tx.category) ?? 0) + tx.amount);
-    }
-    const top = [...byCategory.entries()].sort((a, b) => b[1] - a[1]).slice(0, TOP_CATEGORY_COUNT);
+    const top = rows
+      .map((r): [string, number] => [r.category, r.total])
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, TOP_CATEGORY_COUNT);
 
     const lines = top.map(
       ([category, amount], i) => `${i + 1}. ${category} (${formatINR(amount)})`,

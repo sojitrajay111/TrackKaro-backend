@@ -1,8 +1,9 @@
 import { Transform, Type } from 'class-transformer';
-import { IsIn, IsISO8601, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 import { CategoryName, MAX_CATEGORY_LENGTH } from '@/common/constants/categories';
 import { TRANSACTION_TYPES, TransactionType } from '../schemas/transaction.schema';
+import { IsDateKey } from '@/common/validators/is-date-key.decorator';
 
 export class QueryTransactionsDto {
   @IsOptional()
@@ -17,11 +18,11 @@ export class QueryTransactionsDto {
   type?: TransactionType;
 
   @IsOptional()
-  @IsISO8601({ strict: false })
+  @IsDateKey()
   from?: string;
 
   @IsOptional()
-  @IsISO8601({ strict: false })
+  @IsDateKey()
   to?: string;
 
   @IsOptional()

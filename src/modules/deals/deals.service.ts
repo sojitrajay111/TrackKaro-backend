@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 
+import { localDateKey } from '@/common/date/local-date.util';
 import { formatINR, toMajorUnits, toMinorUnits } from '@/common/money/money.util';
 import { AppConfig } from '@/config/configuration';
 import { BudgetsService } from '@/modules/budgets/budgets.service';
@@ -208,35 +209,24 @@ export class DealsService {
   }
 
   async getUserFinancialProfile(userId: string): Promise<UserFinancialProfile> {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
-
-    const { items: allTx } = await this.transactionsService.findAll(userId, {
-      page: 1,
-      limit: 500,
-    });
-
-    const incomeTx = allTx.filter((t) => t.type === 'income');
-    const totalIncomeAllTime = incomeTx.reduce((sum, t) => sum + t.amount, 0);
-
-    const expenseTx = allTx.filter((t) => t.type === 'expense');
-    const totalExpenseAllTime = expenseTx.reduce((sum, t) => sum + t.amount, 0);
-
-    // This month expenses
-    const thisMonthExpenses = expenseTx.filter((t) => {
-      const d = new Date(t.date);
-      return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
-    });
+    // Totalled in the database so every transaction counts, and "this month" is the India-time
+    // month (from 00:00 to 05:30 IST on the 1st the UTC month is still the previous one).
+    const thisMonth = localDateKey().slice(0, 7);
+    const [allTime, monthRows, allTimeRows] = await Promise.all([
+      this.transactionsService.typeTotals(userId),
+      this.transactionsService.categoryTotals(userId, { type: 'expense', month: thisMonth }),
+      this.transactionsService.categoryTotals(userId, { type: 'expense' }),
+    ]);
+    const totalIncomeAllTime = allTime.income;
+    const totalExpenseAllTime = allTime.expense;
 
     const categorySpend = new Map<string, number>();
-    for (const tx of thisMonthExpenses) {
-      categorySpend.set(tx.category, (categorySpend.get(tx.category) ?? 0) + tx.amount);
-    }
+    for (const r of monthRows) categorySpend.set(r.category, r.total);
     // If user has few expenses this month, factor all-time to detect habits
-    if (thisMonthExpenses.length < 5) {
-      for (const tx of expenseTx) {
-        categorySpend.set(tx.category, (categorySpend.get(tx.category) ?? 0) + tx.amount);
+    const monthCount = monthRows.reduce((acc, r) => acc + r.count, 0);
+    if (monthCount < 5) {
+      for (const r of allTimeRows) {
+        categorySpend.set(r.category, (categorySpend.get(r.category) ?? 0) + r.total);
       }
     }
 

@@ -31,6 +31,7 @@ import {
 } from './schemas/password-reset-otp.schema';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 /**
  * A token rotated less than this long ago may be presented again without being treated as
  * theft: the client lost the response (network drop, app killed mid-request) or two tabs
@@ -165,6 +166,13 @@ export class AuthService {
     const user = await this.usersService.findByEmail(email);
 
     if (user) {
+      // One code a minute per address: re-requesting would otherwise hand out a fresh set of
+      // guesses (and flood the inbox) as fast as the route's throttle allows.
+      const recent = await this.passwordResetOtpModel
+        .exists({ email, createdAt: { $gt: new Date(Date.now() - OTP_RESEND_COOLDOWN_MS) } })
+        .exec();
+      if (recent) return { success: true };
+
       const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
       await this.passwordResetOtpModel.deleteMany({ email }).exec();
       await this.passwordResetOtpModel.create({
@@ -180,24 +188,37 @@ export class AuthService {
 
   async resetPassword(dto: ResetPasswordDto): Promise<{ success: true }> {
     const email = dto.email.toLowerCase().trim();
-    const record = await this.passwordResetOtpModel.findOne({ email }).exec();
+    // Count the attempt atomically *before* checking the code, so parallel requests can't all
+    // read "attempts: 0" and get far more than MAX_VERIFY_ATTEMPTS guesses.
+    const record = await this.passwordResetOtpModel
+      .findOneAndUpdate(
+        { email, expiresAt: { $gt: new Date() }, attempts: { $lt: MAX_VERIFY_ATTEMPTS } },
+        { $inc: { attempts: 1 } },
+        { new: true },
+      )
+      .exec();
 
-    if (!record || record.expiresAt.getTime() < Date.now()) {
+    if (!record) {
+      const exhausted = await this.passwordResetOtpModel
+        .findOneAndDelete({ email, expiresAt: { $gt: new Date() } })
+        .exec();
+      if (exhausted) {
+        throw new HttpException(
+          'Too many incorrect attempts. Request a new code.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
       throw new BadRequestException('This code is invalid or has expired. Request a new one.');
     }
 
-    if (record.attempts >= MAX_VERIFY_ATTEMPTS) {
-      await record.deleteOne();
-      throw new HttpException(
-        'Too many incorrect attempts. Request a new code.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+    if (record.otpHash !== this.hashToken(dto.otp)) {
+      throw new BadRequestException('Incorrect code. Please try again.');
     }
 
-    if (record.otpHash !== this.hashToken(dto.otp)) {
-      record.attempts += 1;
-      await record.save();
-      throw new BadRequestException('Incorrect code. Please try again.');
+    // Use the code up atomically: of two parallel correct requests only one resets the password.
+    const consumed = await this.passwordResetOtpModel.deleteOne({ _id: record._id }).exec();
+    if (consumed.deletedCount !== 1) {
+      throw new BadRequestException('This code is invalid or has expired. Request a new one.');
     }
 
     const user = await this.usersService.findByEmail(email);
@@ -210,7 +231,6 @@ export class AuthService {
     user.passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
     await user.save();
 
-    await record.deleteOne();
     // Resetting the password signs every device out — otherwise a stolen refresh token would
     // survive the very reset meant to lock an attacker out.
     await this.refreshTokenModel.updateMany({ userId: user._id }, { revoked: true }).exec();

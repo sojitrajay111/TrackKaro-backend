@@ -31,6 +31,8 @@ describe('Assistant Modular Services', () => {
 
   const mockTransactionsService = {
     findAll: jest.fn().mockResolvedValue({ items: [], total: 0 }),
+    categoryTotals: jest.fn().mockResolvedValue([]),
+    typeTotals: jest.fn().mockResolvedValue({ income: 0, expense: 0 }),
     create: jest.fn().mockResolvedValue({ id: 'tx-1' }),
   };
 

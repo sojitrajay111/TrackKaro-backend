@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from 'crypto';
 
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -128,7 +129,28 @@ export interface PendingGroupConfirmation {
   suggestedCategory: CategoryName;
 }
 
+/** Old app builds round each member's share, so up to ₹1 of difference is still accepted… */
 const SPLIT_SUM_TOLERANCE_MINOR = 100; // ₹1
+
+/**
+ * …but never stored: the leftover paise go to the payer's share (or, if the payer has no share
+ * big enough, the largest one), so an expense's splits add up exactly and balances net to zero.
+ */
+export function reconcileSplitsToTotal<T extends { memberName: string; amountMinor: number }>(
+  splits: T[],
+  totalAmountMinor: number,
+  paidBy: string,
+): T[] {
+  const diff = totalAmountMinor - splits.reduce((acc, s) => acc + s.amountMinor, 0);
+  if (diff === 0 || splits.length === 0) return splits;
+  const fits = (s: T) => s.amountMinor + diff >= 0;
+  let target = splits.findIndex((s) => s.memberName === paidBy && fits(s));
+  if (target < 0) {
+    target = splits.reduce((best, s, i) => (s.amountMinor > splits[best].amountMinor ? i : best), 0);
+    if (!fits(splits[target])) return splits;
+  }
+  return splits.map((s, i) => (i === target ? { ...s, amountMinor: s.amountMinor + diff } : s));
+}
 
 @Injectable()
 export class GroupsService {
@@ -484,6 +506,7 @@ export class GroupsService {
     if (Math.abs(splitSum - totalAmountMinor) > SPLIT_SUM_TOLERANCE_MINOR) {
       throw new BadRequestException('Split amounts must add up to the total bill amount.');
     }
+    const exactSplits = reconcileSplitsToTotal(splitsMinor, totalAmountMinor, dto.paidBy);
 
     const expense = await this.expenseModel.create({
       groupId: group._id,
@@ -492,7 +515,7 @@ export class GroupsService {
       totalAmountMinor,
       paidBy: dto.paidBy,
       date: dto.date,
-      splits: splitsMinor,
+      splits: exactSplits,
       splitType: dto.splitType,
       notes: dto.notes,
     });
@@ -630,7 +653,10 @@ export class GroupsService {
       }
 
       expense.totalAmountMinor = totalAmountMinor;
-      expense.splits = splitsMinor as any;
+      // Only fresh splits are reconciled; stored ones are Mongoose subdocuments, left as they are.
+      expense.splits = (dto.splits !== undefined
+        ? reconcileSplitsToTotal(splitsMinor, totalAmountMinor, dto.paidBy ?? expense.paidBy)
+        : splitsMinor) as any;
     }
 
     await expense.save();
@@ -841,18 +867,27 @@ export class GroupsService {
       notes: `Confirmed from group "${group.name}"${expense.notes ? ` — ${expense.notes}` : ''}`,
     });
 
-    // Reassign the whole array (rather than mutating the subdocument in place) to match this
-    // service's established persistence pattern for `splits` elsewhere (see updateExpense).
-    expense.splits = expense.splits.map((s, i) =>
-      i === splitIndex
-        ? {
-            memberName: s.memberName,
-            amountMinor: s.amountMinor,
-            confirmedTransactionId: transaction.id,
-          }
-        : s,
-    );
-    await expense.save();
+    // Attach it only if the share is still unconfirmed, in one atomic update: a double tap or a
+    // retried request would otherwise create a second personal transaction for the same share.
+    const split = expense.splits[splitIndex];
+    const field = `splits.${splitIndex}.confirmedTransactionId`;
+    const claimed = await this.expenseModel
+      .updateOne(
+        {
+          _id: expense._id,
+          [`splits.${splitIndex}.memberName`]: split.memberName,
+          [field]: { $in: [null] }, // matches unset too
+        },
+        { $set: { [field]: transaction.id } },
+      )
+      .exec();
+    if (claimed.modifiedCount !== 1) {
+      await this.transactionsService.remove(userId, transaction.id);
+      const fresh = await this.expenseModel.findById(expense._id).lean().exec();
+      const existingId = fresh?.splits?.[splitIndex]?.confirmedTransactionId;
+      if (existingId) return this.transactionsService.findOne(userId, existingId);
+      throw new ConflictException('This share was changed while confirming. Please try again.');
+    }
 
     return transaction;
   }

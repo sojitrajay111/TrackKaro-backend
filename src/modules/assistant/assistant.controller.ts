@@ -1,4 +1,5 @@
 import { Body, Controller, Post } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 
 import { CurrentUser, CurrentUserPayload } from '@/common/decorators/current-user.decorator';
 import { AssistantService } from './assistant.service';
@@ -8,6 +9,11 @@ import { SendMessageDto } from './dto/send-message.dto';
 import { SmartParseDto } from './dto/smart-parse.dto';
 import { VoiceIntentDto } from './dto/voice-intent.dto';
 
+// Every route here can call paid AI APIs, so each gets its own limit below the global 100/min.
+const AI_THROTTLE = { default: { limit: 30, ttl: 60_000 } };
+const HEAVY_AI_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
+
+@Throttle(AI_THROTTLE)
 @Controller('assistant')
 export class AssistantController {
   constructor(private readonly assistantService: AssistantService) {}
@@ -17,6 +23,7 @@ export class AssistantController {
     return this.assistantService.generateReply(user.userId, dto.text, dto.today);
   }
 
+  @Throttle(HEAVY_AI_THROTTLE)
   @Post('scan-bill')
   scanBill(@CurrentUser() _user: CurrentUserPayload, @Body() dto: ScanBillDto) {
     return this.assistantService.scanBill(dto.imageBase64, dto.mimeType);
@@ -29,6 +36,7 @@ export class AssistantController {
   }
 
   /** Voice note recorded in the app → text. */
+  @Throttle(HEAVY_AI_THROTTLE)
   @Post('transcribe')
   transcribe(@CurrentUser() _user: CurrentUserPayload, @Body() dto: TranscribeDto) {
     return this.assistantService.transcribe(dto.audioBase64, dto.mimeType);

@@ -1,4 +1,4 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { MongooseModule, getModelToken } from '@nestjs/mongoose';
@@ -171,5 +171,39 @@ describe('AuthService', () => {
     await expect(authService.refresh(tokens.refreshToken)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+  describe('password reset codes', () => {
+    const mail = () => moduleRef.get(MailService).sendPasswordResetOtp as jest.Mock;
+    const otpModel = () => moduleRef.get<Model<PasswordResetOtp>>(getModelToken(PasswordResetOtp.name));
+    const requestCode = async () => {
+      await otpModel().deleteMany({}).exec();
+      mail().mockClear();
+      await authService.forgotPassword({ email: credentials.email });
+      return mail().mock.calls[0][1] as string;
+    };
+
+    it('gives parallel guesses only MAX_VERIFY_ATTEMPTS tries in total', async () => {
+      const code = await requestCode();
+      const wrong = code === '000000' ? '111111' : '000000';
+      const results = await Promise.allSettled(
+        Array.from({ length: 10 }, () =>
+          authService.resetPassword({ email: credentials.email, otp: wrong, newPassword: 'newpass123' }),
+        ),
+      );
+      const incorrect = results.filter(
+        (r) => r.status === 'rejected' && /Incorrect code/.test(String(r.reason?.message)),
+      );
+      expect(incorrect).toHaveLength(5);
+      // The code is used up now, even the right one.
+      await expect(
+        authService.resetPassword({ email: credentials.email, otp: code, newPassword: 'newpass123' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('sends at most one code a minute per address', async () => {
+      await requestCode();
+      await authService.forgotPassword({ email: credentials.email });
+      expect(mail()).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -8,6 +8,7 @@ import {
   DealsSearchResult,
   ProviderDealResult,
 } from './deals-provider.interface';
+import { OUTBOUND_TIMEOUT_MS } from '@/common/http/timeouts';
 
 interface CuelinksOfferRaw {
   id: number;
@@ -116,6 +117,7 @@ export class CuelinksDealsProvider implements DealsProvider {
     if (apiKey) {
       try {
         const response = await fetch('https://developers.cuelinks.com/pub_api/v3/links/convert', {
+          signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
           method: 'POST',
           headers: {
             Authorization: `Token ${apiKey}`,
@@ -171,6 +173,7 @@ export class CuelinksDealsProvider implements DealsProvider {
       const response = await fetch(
         'https://developers.cuelinks.com/pub_api/v3/offers.json?per_page=100',
         {
+          signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
           headers: {
             Authorization: `Token ${apiKey}`,
             'Content-Type': 'application/json',

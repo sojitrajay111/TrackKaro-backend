@@ -12,6 +12,7 @@ import {
 } from './deals-provider.interface';
 import { getPlatformSearchUrl } from './platform-links.util';
 import { localDateKey } from '@/common/date/local-date.util';
+import { OUTBOUND_TIMEOUT_MS } from '@/common/http/timeouts';
 
 /**
  * LEGACY / COMPARISON ONLY — not the production path.
@@ -253,6 +254,7 @@ Do not wrap in markdown or backticks. Return ONLY the raw JSON array.`;
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
         const res = await fetch(url, {
+          signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -344,6 +346,7 @@ Return ONLY a valid raw JSON array without markdown backticks.`;
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
         const res = await fetch(url, {
+          signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

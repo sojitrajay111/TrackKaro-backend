@@ -16,7 +16,30 @@ function build(opts: {
   budgets?: { category: string; limit: number }[];
   bills?: number[];
 }) {
-  const transactions = { findAll: jest.fn().mockResolvedValue({ items: opts.tx ?? [], total: 0 }) };
+  const all = opts.tx ?? [];
+  // Same results the database aggregation would give for these rows.
+  const transactions = {
+    findAll: jest.fn().mockResolvedValue({ items: all, total: 0 }),
+    typeTotals: jest.fn(async () => ({
+      income: all.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0),
+      expense: all.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0),
+    })),
+    categoryTotals: jest.fn(
+      async (_u: string, f: { type: string; month?: string; category?: string }) => {
+        const byCat = new Map<string, { category: string; total: number; count: number }>();
+        for (const t of all) {
+          if (t.type !== f.type) continue;
+          if (f.month && !t.date.startsWith(f.month)) continue;
+          if (f.category && t.category !== f.category) continue;
+          const row = byCat.get(t.category) ?? { category: t.category, total: 0, count: 0 };
+          row.total += t.amount;
+          row.count += 1;
+          byCat.set(t.category, row);
+        }
+        return [...byCat.values()];
+      },
+    ),
+  };
   const budgets = { findAll: jest.fn().mockResolvedValue(opts.budgets ?? []) };
   const reminders = {
     findAll: jest.fn().mockResolvedValue(

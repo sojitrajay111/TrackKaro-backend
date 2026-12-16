@@ -6,7 +6,9 @@ import { toMajorUnits, toMinorUnits } from '@/common/money/money.util';
 import { escapeRegExp } from '@/common/utils/regex.util';
 import { CreateKhataEntryDto } from './dto/create-khata-entry.dto';
 import { UpdateKhataEntryDto } from './dto/update-khata-entry.dto';
-import { KhataEntry, KhataEntryDocument } from './schemas/khata-entry.schema';
+import { KhataEntry, KhataEntryDocument, KhataStatus } from './schemas/khata-entry.schema';
+
+const KHATA_LIST_SAFETY_CAP = 10_000;
 
 export interface PublicKhataEntry {
   id: string;
@@ -28,11 +30,13 @@ export class KhataService {
 
   async findAll(
     userId: string,
-    query?: { page?: number; limit?: number; status?: string },
+    query?: { page?: number; limit?: number; status?: KhataStatus },
   ): Promise<PublicKhataEntry[]> {
     const filter: Record<string, any> = { userId };
     if (query?.status) filter.status = query.status;
-    const limit = query?.limit ? Math.min(Number(query.limit), 200) : 500;
+    // Without a limit the app wants every entry (balances are summed from the list), so only a
+    // safety cap applies; a hard 500 silently dropped older entries from people's balances.
+    const limit = query?.limit ? Math.min(Number(query.limit), 200) : KHATA_LIST_SAFETY_CAP;
     const page = query?.page ? Math.max(Number(query.page), 1) : 1;
     const skip = (page - 1) * limit;
 

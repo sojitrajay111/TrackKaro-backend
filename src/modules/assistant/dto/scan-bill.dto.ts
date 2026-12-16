@@ -1,4 +1,4 @@
-import { IsOptional, IsString, MinLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class ScanBillDto {
   @IsString()
@@ -7,5 +7,6 @@ export class ScanBillDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(50)
   mimeType?: string;
 }

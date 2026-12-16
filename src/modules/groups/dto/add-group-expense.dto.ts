@@ -1,22 +1,25 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsIn,
-  IsISO8601,
   IsNumber,
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   MinLength,
   ValidateNested,
 } from 'class-validator';
 
 import { GROUP_SPLIT_TYPES, GroupSplitType } from '../schemas/group-expense.schema';
+import { IsDateKey } from '@/common/validators/is-date-key.decorator';
 
 class GroupSplitInputDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(100)
   memberName!: string;
 
   /** Rupees — converted to integer paise at the service boundary. */
@@ -35,6 +38,7 @@ class GroupSplitInputDto {
 export class AddGroupExpenseDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(100)
   title!: string;
 
   /** Rupees — converted to integer paise at the service boundary. */
@@ -45,14 +49,16 @@ export class AddGroupExpenseDto {
 
   @IsString()
   @MinLength(1)
+  @MaxLength(100)
   paidBy!: string;
 
-  @IsISO8601({ strict: false })
+  @IsDateKey()
   date!: string;
 
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => GroupSplitInputDto)
+  @ArrayMaxSize(50)
   splits!: GroupSplitInputDto[];
 
   @IsOptional()
@@ -61,5 +67,6 @@ export class AddGroupExpenseDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   notes?: string;
 }

@@ -8,6 +8,7 @@ import { TransactionsService } from '@/modules/transactions/transactions.service
 import { SmartParseResult } from '../types';
 import { RuleBasedAssistantService } from './rule-based-assistant.service';
 import { localDateKey } from '@/common/date/local-date.util';
+import { OUTBOUND_MEDIA_TIMEOUT_MS, OUTBOUND_TIMEOUT_MS } from '@/common/http/timeouts';
 
 const TOP_CATEGORY_COUNT = 4;
 
@@ -67,6 +68,7 @@ export class GeminiOrchestratorService {
     const systemPrompt = await this.buildFinancialSystemPrompt(userId);
 
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -108,6 +110,7 @@ export class GeminiOrchestratorService {
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
         const res = await fetch(url, {
+          signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -185,6 +188,7 @@ Return strict JSON with:
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
         const res = await fetch(url, {
+          signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -292,6 +296,7 @@ Guidelines:
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
         const res = await fetch(url, {
+          signal: AbortSignal.timeout(OUTBOUND_MEDIA_TIMEOUT_MS),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

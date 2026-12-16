@@ -2,7 +2,6 @@ import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
-  IsISO8601,
   IsNumber,
   IsOptional,
   IsString,
@@ -14,10 +13,12 @@ import {
 
 import { CategoryName, MAX_CATEGORY_LENGTH } from '@/common/constants/categories';
 import { BILLING_CYCLES, BillingCycle } from '../schemas/subscription.schema';
+import { IsDateKey } from '@/common/validators/is-date-key.decorator';
 
 export class CreateSubscriptionDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(100)
   name!: string;
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -35,10 +36,11 @@ export class CreateSubscriptionDto {
   @IsIn(BILLING_CYCLES)
   billingCycle!: BillingCycle;
 
-  @IsISO8601({ strict: false })
+  @IsDateKey()
   nextBillingDate!: string;
 
   @IsString()
+  @MaxLength(50)
   icon!: string;
 
   @IsOptional()
@@ -47,6 +49,7 @@ export class CreateSubscriptionDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(300)
   redundancyReason?: string;
 
   @IsOptional()

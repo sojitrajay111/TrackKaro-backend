@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { ScannedBillResult } from '../types';
 import { localDateKey } from '@/common/date/local-date.util';
+import { OUTBOUND_MEDIA_TIMEOUT_MS } from '@/common/http/timeouts';
 
 @Injectable()
 export class BillOcrService {
@@ -62,6 +63,7 @@ Return ONLY valid JSON with no markdown wrapping or extra comments.`;
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
         const res = await fetch(url, {
+          signal: AbortSignal.timeout(OUTBOUND_MEDIA_TIMEOUT_MS),
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

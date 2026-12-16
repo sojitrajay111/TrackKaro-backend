@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 
 import { CurrentUser, CurrentUserPayload } from '@/common/decorators/current-user.decorator';
+import { Throttle } from '@nestjs/throttler';
 import { Public } from '@/common/decorators/public.decorator';
 import { CronSecretGuard } from '@/common/guards/cron-secret.guard';
 import { ParseObjectIdPipe } from '@/common/pipes/parse-object-id.pipe';
@@ -39,6 +40,8 @@ export class DealsController {
    * opt into the old Gemini-generated comparison engine for this one request.
    */
   @Public()
+  // Each search can spend paid provider/AI quota, so it gets a tighter limit than the default.
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Get('search')
   searchRealDeals(
     @CurrentUser() user?: CurrentUserPayload,

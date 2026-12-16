@@ -2,7 +2,6 @@ import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
-  IsISO8601,
   IsNumber,
   IsOptional,
   IsString,
@@ -14,10 +13,12 @@ import {
 
 import { CategoryName, MAX_CATEGORY_LENGTH } from '@/common/constants/categories';
 import { REMINDER_FREQUENCIES, ReminderFrequency } from '../schemas/bill-reminder.schema';
+import { IsDateKey } from '@/common/validators/is-date-key.decorator';
 
 export class CreateReminderDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(100)
   title!: string;
 
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -32,10 +33,10 @@ export class CreateReminderDto {
   @Max(100_000_000)
   amount!: number;
 
-  @IsISO8601({ strict: false })
+  @IsDateKey()
   dueDate!: string;
 
-  @IsISO8601({ strict: false })
+  @IsDateKey()
   reminderDate!: string;
 
   @IsIn(REMINDER_FREQUENCIES)
@@ -43,6 +44,7 @@ export class CreateReminderDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   notes?: string;
 
   @IsOptional()

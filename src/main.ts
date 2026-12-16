@@ -6,12 +6,18 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { INestApplication } from '@nestjs/common';
 import helmet from 'helmet';
 
-// Fix for Node.js SRV query ECONNREFUSED on Windows / local ISP DNS
-try {
-  dns.setServers(['8.8.8.8', '8.8.4.4']);
-} catch {
-  // Ignored in environments where setServers is restricted
+// Fix for Node.js SRV query ECONNREFUSED on Windows / local ISP DNS. Local development only:
+// in production the platform's own resolver is the right one.
+if (!process.env.VERCEL && process.env.NODE_ENV !== 'production') {
+  try {
+    dns.setServers(['8.8.8.8', '8.8.4.4']);
+  } catch {
+    // Ignored in environments where setServers is restricted
+  }
 }
+
+/** This project's own Vercel deployments (production and previews), not every *.vercel.app site. */
+const OWN_VERCEL_ORIGIN = /^https:\/\/track-?karo[a-z0-9-]*\.vercel\.app$/;
 
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from '@/common/filters/http-exception.filter';
@@ -33,6 +39,9 @@ export async function bootstrapApp(): Promise<INestApplication> {
 
   // Disable Express ETag so responses are not cached as 304 without CORS headers
   app.getHttpAdapter().getInstance().set('etag', false);
+  // On Vercel every request arrives through its proxy; without this, req.ip is the proxy's
+  // address and all users would share one rate-limit bucket. Vercel sets X-Forwarded-For itself.
+  if (process.env.VERCEL) app.set('trust proxy', true);
 
   app.use(helmet());
   const configuredOrigins = config.get('corsOrigins', { infer: true }) ?? [];
@@ -43,7 +52,7 @@ export async function bootstrapApp(): Promise<INestApplication> {
         configuredOrigins.includes('*') ||
         configuredOrigins.includes(origin) ||
         /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
-        /\.vercel\.app$/.test(origin)
+        OWN_VERCEL_ORIGIN.test(origin)
       ) {
         return callback(null, true);
       }
