@@ -95,8 +95,9 @@ export class DealsService {
 
   async findAll(userId: string): Promise<PublicDeal[]> {
     try {
-      // Purge outdated default web_search_grounding dummy deals
-      await this.dealModel.deleteMany({ sourceType: 'web_search_grounding' }).exec();
+      // Purge this user's outdated web_search_grounding dummy deals (scoped to the caller: a
+      // collection-wide delete on every list request touched every user's data).
+      await this.dealModel.deleteMany({ userId, sourceType: 'web_search_grounding' }).exec();
     } catch {
       // ignore cleanup errors
     }

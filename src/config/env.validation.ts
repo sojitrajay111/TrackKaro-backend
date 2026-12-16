@@ -1,5 +1,5 @@
 import { Type, plainToInstance } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, Min, validateSync } from 'class-validator';
+import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min, validateSync } from 'class-validator';
 
 class EnvironmentVariables {
   @Type(() => Number)
@@ -11,13 +11,16 @@ class EnvironmentVariables {
   @IsString()
   MONGO_URI!: string;
 
+  // An empty secret would let anyone sign valid tokens, so require a real one.
   @IsString()
+  @IsNotEmpty()
   JWT_ACCESS_SECRET!: string;
 
   @IsString()
   JWT_ACCESS_TTL = '15m';
 
   @IsString()
+  @IsNotEmpty()
   JWT_REFRESH_SECRET!: string;
 
   @IsString()

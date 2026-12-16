@@ -115,3 +115,5 @@ export class Deal {
 }
 
 export const DealSchema = SchemaFactory.createForClass(Deal);
+// The daily price-drop check scans tracked deals across users; partial so it stays small.
+DealSchema.index({ tracked: 1 }, { partialFilterExpression: { tracked: true } });

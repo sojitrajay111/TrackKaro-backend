@@ -31,6 +31,8 @@ const DEAD_TOKEN_CODES = new Set([
   'messaging/invalid-registration-token',
 ]);
 
+const NOTIFICATIONS_LIST_LIMIT = 200;
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -156,7 +158,12 @@ export class NotificationsService {
   }
 
   async findAll(userId: string): Promise<PublicNotification[]> {
-    const docs = await this.notificationModel.find({ userId }).sort({ createdAt: -1 }).exec();
+    // Newest first, capped: the list only grows, and the app shows recent alerts.
+    const docs = await this.notificationModel
+      .find({ userId })
+      .sort({ createdAt: -1 })
+      .limit(NOTIFICATIONS_LIST_LIMIT)
+      .exec();
     return docs.map((doc) => this.toPublic(doc));
   }
 

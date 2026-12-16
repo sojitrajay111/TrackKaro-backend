@@ -67,3 +67,5 @@ export class ExpenseGroup {
 }
 
 export const ExpenseGroupSchema = SchemaFactory.createForClass(ExpenseGroup);
+// Groups a user joined (not owns) are found by member link, on every groups list and lookup.
+ExpenseGroupSchema.index({ 'members.linkedUserId': 1 });
