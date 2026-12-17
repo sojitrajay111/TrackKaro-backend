@@ -10,6 +10,29 @@ import {
 } from './deals-provider.interface';
 import { OUTBOUND_TIMEOUT_MS } from '@/common/http/timeouts';
 
+const CUELINKS_REDIRECT_HOST = 'linksredirect.com';
+/** How long a store's approval status from the Cuelinks API is trusted. */
+const APPROVAL_TTL_MS = 6 * 60 * 60 * 1000;
+/** After a failed approval check, retry sooner (the store gets direct links meanwhile). */
+const APPROVAL_ERROR_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * Returns the store URL inside a Cuelinks redirect (`linksredirect.com/?...&url=<store>`), or
+ * the input unchanged. Offers are stored and compared as plain store links; the affiliate
+ * wrapper is added per user when a deal is served (see `resolveAffiliateUrl`).
+ */
+export function unwrapCuelinksUrl(url: string | undefined | null): string {
+  if (!url) return '';
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname.replace(/^www\./, '') !== CUELINKS_REDIRECT_HOST) return url;
+    const inner = parsed.searchParams.get('url');
+    return inner && /^https?:\/\//i.test(inner) ? inner : url;
+  } catch {
+    return url;
+  }
+}
+
 interface CuelinksOfferRaw {
   id: number;
   title: string;
@@ -83,6 +106,8 @@ export class CuelinksDealsProvider implements DealsProvider {
   readonly displayName = 'Cuelinks';
 
   private readonly logger = new Logger(CuelinksDealsProvider.name);
+  /** Store hostname → whether Cuelinks reports its campaign as approved for this account. */
+  private readonly approvalCache = new Map<string, { approved: boolean; expiresAt: number }>();
 
   constructor(private readonly configService: ConfigService<AppConfig>) {}
 
@@ -95,55 +120,68 @@ export class CuelinksDealsProvider implements DealsProvider {
   }
 
   /**
-   * Resolves a clean merchant URL (Flipkart, Amazon, Myntra, etc.) into a trackable Cuelinks
-   * affiliate link with the user ID embedded as `subid` for commission attribution.
+   * The affiliate link to open for `rawUrl`, or `null` when the plain store link must be used.
+   *
+   * A link is wrapped only when all of these hold, so nobody is sent to Cuelinks'
+   * "broken-links" page:
+   * - `CUELINKS_AFFILIATE_LINKS=on` (off until the account's links are confirmed to work);
+   * - a channel id is configured;
+   * - the Cuelinks API reports the store's campaign as approved (`affiliated: true`), cached per
+   *   store hostname for 6 hours.
+   *
+   * `subId` (the user id) is added as `subid` so a commission is attributed to that user's click.
    */
   async resolveAffiliateUrl(rawUrl: string, subId?: string): Promise<string | null> {
-    if (!this.isConfigured() || !rawUrl) {
-      return null;
+    const storeUrl = unwrapCuelinksUrl(rawUrl);
+    if (!storeUrl || !this.isConfigured()) return null;
+
+    const { channelId, affiliateLinksEnabled } = this.configService.get('cuelinks', {
+      infer: true,
+    }) ?? { apiKey: '', channelId: '', affiliateLinksEnabled: false };
+    if (!affiliateLinksEnabled || !channelId) return null;
+    if (!(await this.isStoreApproved(storeUrl))) return null;
+
+    const subIdParam = subId ? `&subid=${encodeURIComponent(subId)}` : '';
+    return `https://${CUELINKS_REDIRECT_HOST}/?cid=${encodeURIComponent(channelId)}${subIdParam}&url=${encodeURIComponent(storeUrl)}`;
+  }
+
+  /** Whether Cuelinks reports this store's campaign as approved for the account (cached). */
+  private async isStoreApproved(storeUrl: string): Promise<boolean> {
+    let host: string;
+    try {
+      host = new URL(storeUrl).hostname.replace(/^www\./, '').toLowerCase();
+    } catch {
+      return false;
     }
+    const cached = this.approvalCache.get(host);
+    if (cached && cached.expiresAt > Date.now()) return cached.approved;
 
-    const { apiKey, channelId } = this.configService.get('cuelinks', { infer: true }) ?? {
-      apiKey: '',
-      channelId: '',
-    };
+    const { apiKey } = this.configService.get('cuelinks', { infer: true }) ?? { apiKey: '' };
+    if (!apiKey) return false;
 
-    // Fast path: channelId enables immediate 0ms redirect URL generation with zero external HTTP calls
-    if (channelId) {
-      const subIdParam = subId ? `&subid=${encodeURIComponent(subId)}` : '';
-      return `https://linksredirect.com/?cid=${encodeURIComponent(channelId)}${subIdParam}&url=${encodeURIComponent(rawUrl)}`;
-    }
-
-    if (apiKey) {
-      try {
-        const response = await fetch('https://developers.cuelinks.com/pub_api/v3/links/convert', {
-          signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
-          method: 'POST',
-          headers: {
-            Authorization: `Token ${apiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            url: rawUrl,
-            ...(subId ? { subid: subId } : {}),
-          }),
-        });
-
-        if (response.ok) {
-          const data = (await response.json()) as {
-            data?: { affiliate_url?: string; tracking_url?: string };
-          };
-          const converted = data?.data?.affiliate_url || data?.data?.tracking_url;
-          if (converted) return converted;
-        }
-      } catch (err: unknown) {
-        this.logger.warn(
-          `[Cuelinks] API conversion request failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
+    let approved = false;
+    let ttl = APPROVAL_TTL_MS;
+    try {
+      const response = await fetch('https://developers.cuelinks.com/pub_api/v3/links/convert', {
+        signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
+        method: 'POST',
+        headers: { Authorization: `Token ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: storeUrl }),
+      });
+      if (response.ok) {
+        const data = (await response.json()) as { data?: { affiliated?: boolean } };
+        approved = data?.data?.affiliated === true;
+      } else {
+        ttl = APPROVAL_ERROR_TTL_MS;
       }
+    } catch (err: unknown) {
+      ttl = APPROVAL_ERROR_TTL_MS;
+      this.logger.warn(
+        `[Cuelinks] approval check failed for ${host}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
-
-    return null;
+    this.approvalCache.set(host, { approved, expiresAt: Date.now() + ttl });
+    return approved;
   }
 
   async search(context: DealsProviderContext): Promise<DealsSearchResult> {
@@ -280,7 +318,8 @@ export class CuelinksDealsProvider implements DealsProvider {
       savingsAmount,
       expiryDate: offer.end_date || undefined,
       imageUrl: getDealImage(category, offer.title),
-      dealUrl: offer.tracking_url,
+      // Stored as the plain store link; the affiliate wrapper is added per user when served.
+      dealUrl: unwrapCuelinksUrl(offer.tracking_url),
       priceVerified: priceFromApi,
       urlVerified: Boolean(offer.tracking_url),
       confidence: priceFromApi ? 1 : 0.65,

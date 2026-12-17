@@ -4,7 +4,7 @@ import { Model, Types } from 'mongoose';
 
 import { toMajorUnits, toMinorUnits } from '@/common/money/money.util';
 import { DealsService } from '../deals.service';
-import { CuelinksDealsProvider } from '../providers/cuelinks.provider';
+import { CuelinksDealsProvider, unwrapCuelinksUrl } from '../providers/cuelinks.provider';
 import { DealsProviderRegistry } from '../providers/deals-provider.registry';
 import { DealAlert, DealAlertDocument } from '../schemas/deal-alert.schema';
 import { DealClick, DealClickDocument } from '../schemas/deal-click.schema';
@@ -222,6 +222,14 @@ export class MarketplaceDealsService {
     const products = await this.productModel.find({ _id: { $in: productIds } }).exec();
     const productById = new Map(products.map((p) => [p._id.toString(), p]));
 
+    // Buy link per user: the Cuelinks link for approved stores, else the plain store link.
+    const buyUrls = await Promise.all(
+      offers.map(async (o) => {
+        const storeUrl = unwrapCuelinksUrl(o.dealUrl);
+        return (await this.cuelinksProvider.resolveAffiliateUrl(storeUrl, userId)) ?? storeUrl;
+      }),
+    );
+
     const alerts =
       userId && Types.ObjectId.isValid(userId)
         ? await this.dealAlertModel
@@ -237,7 +245,7 @@ export class MarketplaceDealsService {
     );
 
     const now = new Date();
-    return offers.map((offer) => {
+    return offers.map((offer, index) => {
       const product = productById.get(offer.productId.toString());
       const alert = alertByOfferId.get(offer._id.toString());
       const discountPercent = this.dealEngineService.computeDiscountPercent(
@@ -274,7 +282,7 @@ export class MarketplaceDealsService {
         savingsAmount: toMajorUnits(Math.max(0, offer.originalPriceMinor - offer.finalPriceMinor)),
         rating: offer.rating,
         imageUrl: offer.imageUrl,
-        dealUrl: offer.dealUrl,
+        dealUrl: buyUrls[index],
         sourceType: offer.providerId,
         priceVerified: offer.priceVerified ?? false,
         urlVerified: offer.urlVerified ?? false,
@@ -343,17 +351,11 @@ export class MarketplaceDealsService {
     const offer = await this.offerModel.findById(offerId).exec();
     if (!offer) throw new NotFoundException('Offer not found');
 
-    let destinationUrl = offer.affiliateUrl || offer.dealUrl;
-    let isAffiliateResolved = Boolean(offer.affiliateUrl);
-
-    // If no static affiliate URL exists on the offer, resolve it via Cuelinks
-    if (!isAffiliateResolved && this.cuelinksProvider.isConfigured()) {
-      const resolved = await this.cuelinksProvider.resolveAffiliateUrl(offer.dealUrl, userId);
-      if (resolved) {
-        destinationUrl = resolved;
-        isAffiliateResolved = true;
-      }
-    }
+    // Cuelinks link only for stores it reports as approved; otherwise the plain store link.
+    const storeUrl = unwrapCuelinksUrl(offer.dealUrl);
+    const resolved = await this.cuelinksProvider.resolveAffiliateUrl(storeUrl, userId);
+    const destinationUrl = resolved ?? storeUrl;
+    const isAffiliateResolved = Boolean(resolved);
 
     await this.dealClickModel.create({
       userId: new Types.ObjectId(userId),

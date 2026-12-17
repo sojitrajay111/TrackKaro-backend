@@ -169,10 +169,9 @@ export class AmazonDealsProvider implements DealsProvider {
     const parsedRating = p.product_star_rating ? parseFloat(p.product_star_rating) : NaN;
     const rating = Number.isFinite(parsedRating) ? parsedRating : undefined;
 
-    // Convert raw Amazon URL into monetized Cuelinks tracking URL
-    const monetizedUrl =
-      (await this.cuelinksProvider.resolveAffiliateUrl(p.product_url, context.userId)) ||
-      p.product_url;
+    // Offers are shared across users, so store the plain store link. The affiliate link (with
+    // the viewing user's id as subid) is added when a deal is served or clicked.
+    const monetizedUrl = p.product_url;
 
     return {
       providerProductId: p.asin,

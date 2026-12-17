@@ -1,10 +1,23 @@
 import { ConfigService } from '@nestjs/config';
 
 import { AppConfig } from '@/config/configuration';
-import { CuelinksDealsProvider } from './cuelinks.provider';
+import { CuelinksDealsProvider, unwrapCuelinksUrl } from './cuelinks.provider';
 
-function makeConfig(cuelinks: { apiKey: string; channelId: string }): ConfigService<AppConfig> {
+function makeConfig(cuelinks: {
+  apiKey: string;
+  channelId: string;
+  affiliateLinksEnabled?: boolean;
+}): ConfigService<AppConfig> {
   return { get: () => cuelinks } as unknown as ConfigService<AppConfig>;
+}
+
+function mockApproval(affiliated: boolean): jest.Mock {
+  const fetchMock = jest.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ data: { affiliated } }),
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
 }
 
 describe('CuelinksDealsProvider', () => {
@@ -40,8 +53,28 @@ describe('CuelinksDealsProvider', () => {
     expect(resolved).toBeNull();
   });
 
-  it('resolves authentic Cuelinks redirect URL when configured with channelId and subId', async () => {
-    const provider = new CuelinksDealsProvider(makeConfig({ apiKey: '', channelId: '12345' }));
+  it('returns null while affiliate links are switched off, without calling Cuelinks', async () => {
+    const fetchMock = mockApproval(true);
+    const provider = new CuelinksDealsProvider(
+      makeConfig({ apiKey: 'key', channelId: '12345', affiliateLinksEnabled: false }),
+    );
+    expect(await provider.resolveAffiliateUrl('https://www.flipkart.com/item1', 'u')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns null for a store Cuelinks has not approved', async () => {
+    mockApproval(false);
+    const provider = new CuelinksDealsProvider(
+      makeConfig({ apiKey: 'key', channelId: '12345', affiliateLinksEnabled: true }),
+    );
+    expect(await provider.resolveAffiliateUrl('https://www.amazon.in/dp/X', 'u')).toBeNull();
+  });
+
+  it('builds the redirect link with subid for an approved store, caching approval per host', async () => {
+    const fetchMock = mockApproval(true);
+    const provider = new CuelinksDealsProvider(
+      makeConfig({ apiKey: 'key', channelId: '12345', affiliateLinksEnabled: true }),
+    );
     const resolved = await provider.resolveAffiliateUrl(
       'https://www.flipkart.com/item1?q=test',
       'user_abc',
@@ -49,6 +82,37 @@ describe('CuelinksDealsProvider', () => {
     expect(resolved).toBe(
       'https://linksredirect.com/?cid=12345&subid=user_abc&url=https%3A%2F%2Fwww.flipkart.com%2Fitem1%3Fq%3Dtest',
     );
+    await provider.resolveAffiliateUrl('https://www.flipkart.com/item2', 'other');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-wraps an already wrapped link for the current user instead of nesting it', async () => {
+    mockApproval(true);
+    const provider = new CuelinksDealsProvider(
+      makeConfig({ apiKey: 'key', channelId: '12345', affiliateLinksEnabled: true }),
+    );
+    const wrapped =
+      'https://linksredirect.com/?cid=12345&subid=first&url=https%3A%2F%2Fwww.flipkart.com%2Fp';
+    expect(await provider.resolveAffiliateUrl(wrapped, 'second')).toBe(
+      'https://linksredirect.com/?cid=12345&subid=second&url=https%3A%2F%2Fwww.flipkart.com%2Fp',
+    );
+  });
+
+  it('treats a failed approval check as not approved', async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch;
+    const provider = new CuelinksDealsProvider(
+      makeConfig({ apiKey: 'key', channelId: '12345', affiliateLinksEnabled: true }),
+    );
+    expect(await provider.resolveAffiliateUrl('https://www.myntra.com/p', 'u')).toBeNull();
+  });
+
+  it('unwrapCuelinksUrl returns the store link inside a redirect and leaves others alone', () => {
+    expect(
+      unwrapCuelinksUrl('https://linksredirect.com/?cid=1&url=https%3A%2F%2Fwww.amazon.in%2Fdp%2FX'),
+    ).toBe('https://www.amazon.in/dp/X');
+    expect(unwrapCuelinksUrl('https://www.amazon.in/dp/X')).toBe('https://www.amazon.in/dp/X');
+    expect(unwrapCuelinksUrl('not a url')).toBe('not a url');
+    expect(unwrapCuelinksUrl(undefined)).toBe('');
   });
 
   it('fetches and maps real deals from Cuelinks offers.json', async () => {

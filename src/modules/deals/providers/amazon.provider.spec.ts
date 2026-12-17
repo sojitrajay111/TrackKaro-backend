@@ -100,8 +100,8 @@ describe('AmazonDealsProvider', () => {
     expect(deal.discountPercent).toBe(41);
     expect(deal.category).toBe('Beauty');
     expect(deal.platform).toBe('Amazon.in');
-    expect(deal.dealUrl).toContain('linksredirect.com/?cid=322790');
-    expect(deal.dealUrl).toContain(encodeURIComponent('https://www.amazon.in/dp/B0CFLFYC93'));
+    // Stored as the plain store link; the affiliate link is added per user when served.
+    expect(deal.dealUrl).toBe('https://www.amazon.in/dp/B0CFLFYC93');
   });
 
   it('handles API errors gracefully without throwing', async () => {

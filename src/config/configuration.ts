@@ -27,6 +27,8 @@ export interface AppConfig {
   cuelinks: {
     apiKey: string;
     channelId: string;
+    /** `CUELINKS_AFFILIATE_LINKS=on`: wrap Buy links for approved stores. Off by default. */
+    affiliateLinksEnabled: boolean;
   };
   rapidapi: {
     key: string;
@@ -66,6 +68,7 @@ export default (): AppConfig => ({
   cuelinks: {
     apiKey: process.env.CUELINKS_API_KEY ?? '',
     channelId: process.env.CUELINKS_CHANNEL_ID ?? '',
+    affiliateLinksEnabled: (process.env.CUELINKS_AFFILIATE_LINKS ?? '').trim().toLowerCase() === 'on',
   },
   rapidapi: {
     key: process.env.RAPIDAPI_KEY ?? '',

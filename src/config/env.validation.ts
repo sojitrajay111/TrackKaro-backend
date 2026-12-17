@@ -59,6 +59,10 @@ class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  CUELINKS_AFFILIATE_LINKS?: string;
+
+  @IsOptional()
+  @IsString()
   RAPIDAPI_KEY?: string;
 
   @IsOptional()
