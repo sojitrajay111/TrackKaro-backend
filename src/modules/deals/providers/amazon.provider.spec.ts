@@ -104,6 +104,21 @@ describe('AmazonDealsProvider', () => {
     expect(deal.dealUrl).toBe('https://www.amazon.in/dp/B0CFLFYC93');
   });
 
+  it('fetchPrice reads one product, and rejects a missing price or a different product', async () => {
+    const provider = new AmazonDealsProvider(makeConfig(), makeCuelinksProvider());
+    const respond = (data: unknown) => {
+      global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({ data }) });
+    };
+    respond({ asin: 'B01', product_price: '₹1,183.00', product_original_price: '₹2,310' });
+    expect(await provider.fetchPrice('B01')).toEqual({ currentPrice: 1183, originalPrice: 2310 });
+    respond({ asin: 'B01', product_price: null });
+    expect(await provider.fetchPrice('B01')).toBeNull();
+    respond({ asin: 'B02', product_price: '₹10' });
+    expect(await provider.fetchPrice('B01')).toBeNull();
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 429 });
+    expect(await provider.fetchPrice('B01')).toBeNull();
+  });
+
   it('handles API errors gracefully without throwing', async () => {
     global.fetch = jest.fn().mockRejectedValue(new Error('Network offline'));
 

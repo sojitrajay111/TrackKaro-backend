@@ -51,6 +51,12 @@ export interface DealsSearchResult {
   message?: string;
 }
 
+/** A single listing's current price, in rupees. */
+export interface ProviderPrice {
+  currentPrice: number;
+  originalPrice: number;
+}
+
 export interface DealsProviderContext {
   userId?: string;
   query?: string;
@@ -72,4 +78,7 @@ export interface DealsProvider {
    * provider that isn't configured is skipped, never called with partial/missing credentials. */
   isConfigured(): boolean;
   search(context: DealsProviderContext): Promise<DealsSearchResult>;
+  /** Current price of one listing (by `providerProductId`), or null when the provider can't
+   * confirm it. Needed for price alerts; optional because not every source can look one up. */
+  fetchPrice?(providerProductId: string): Promise<ProviderPrice | null>;
 }

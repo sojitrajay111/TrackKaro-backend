@@ -335,9 +335,13 @@ export class MarketplaceDealsService {
           $set: {
             enabled: dto.enabled,
             productId: offer.productId,
-            targetPriceMinor:
-              dto.targetPrice !== undefined ? toMinorUnits(dto.targetPrice) : undefined,
+            // Start fresh: the price it is at right now doesn't count as a drop.
+            lastAlertedPriceMinor: offer.finalPriceMinor,
+            ...(dto.targetPrice !== undefined && {
+              targetPriceMinor: toMinorUnits(dto.targetPrice),
+            }),
           },
+          ...(dto.targetPrice === undefined && { $unset: { targetPriceMinor: 1 } }),
         },
         { upsert: true, new: true },
       )

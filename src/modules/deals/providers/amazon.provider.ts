@@ -10,6 +10,7 @@ import {
   DealsProviderContext,
   DealsSearchResult,
   ProviderDealResult,
+  ProviderPrice,
 } from './deals-provider.interface';
 import { OUTBOUND_TIMEOUT_MS } from '@/common/http/timeouts';
 
@@ -144,6 +145,41 @@ export class AmazonDealsProvider implements DealsProvider {
         deals: [],
         message: `Failed to fetch products from Amazon India: ${msg}`,
       };
+    }
+  }
+
+  /** One paid RapidAPI call. Null when the product has no price (e.g. out of stock) or on failure. */
+  async fetchPrice(asin: string): Promise<ProviderPrice | null> {
+    if (!this.isConfigured()) return null;
+    try {
+      const response = await fetch(
+        `https://real-time-amazon-data.p.rapidapi.com/product-details?asin=${encodeURIComponent(asin)}&country=IN`,
+        {
+          signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
+          headers: {
+            'x-rapidapi-key': this.configService.get('rapidapi', { infer: true })?.key ?? '',
+            'x-rapidapi-host': 'real-time-amazon-data.p.rapidapi.com',
+          },
+        },
+      );
+      if (!response.ok) {
+        this.logger.warn(`[AmazonProvider] price check responded with status ${response.status}`);
+        return null;
+      }
+      const json = (await response.json()) as { data?: Partial<RapidApiAmazonProduct> };
+      // A different product must never set this one's price.
+      if (json.data?.asin !== asin) return null;
+      const currentPrice = this.parsePrice(json.data.product_price);
+      if (currentPrice <= 0) return null;
+      return {
+        currentPrice,
+        originalPrice: Math.max(currentPrice, this.parsePrice(json.data.product_original_price)),
+      };
+    } catch (err: unknown) {
+      this.logger.warn(
+        `[AmazonProvider] price check failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
     }
   }
 

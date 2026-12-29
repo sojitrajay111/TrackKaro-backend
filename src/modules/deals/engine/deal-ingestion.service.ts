@@ -3,7 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 
 import { toMinorUnits } from '@/common/money/money.util';
-import { ProviderDealResult } from '../providers/deals-provider.interface';
+import { ProviderDealResult, ProviderPrice } from '../providers/deals-provider.interface';
 import { MerchantOffer, MerchantOfferDocument } from '../schemas/merchant-offer.schema';
 import { PriceHistory, PriceHistoryDocument } from '../schemas/price-history.schema';
 import { Product, ProductDocument } from '../schemas/product.schema';
@@ -55,6 +55,38 @@ export class DealIngestionService {
       }),
     );
     return results.filter((o): o is MerchantOfferDocument => o !== null);
+  }
+
+  /** Saves a re-checked price for an existing offer, with a price-history entry. */
+  async recordPrice(offer: MerchantOfferDocument, price: ProviderPrice): Promise<void> {
+    const now = new Date();
+    const currentPriceMinor = toMinorUnits(price.currentPrice);
+    const finalPriceMinor = currentPriceMinor + offer.deliveryChargeMinor;
+    await this.offerModel
+      .updateOne(
+        { _id: offer._id },
+        {
+          $set: {
+            originalPriceMinor: toMinorUnits(price.originalPrice),
+            currentPriceMinor,
+            finalPriceMinor,
+            priceVerified: true,
+            observedAt: now,
+          },
+        },
+      )
+      .exec();
+    try {
+      await this.priceHistoryModel.create({
+        merchantOfferId: offer._id,
+        productId: offer.productId,
+        priceMinor: currentPriceMinor,
+        finalPriceMinor,
+        observedAt: now,
+      });
+    } catch (err: unknown) {
+      this.logger.warn(`Could not log price history: ${String(err)}`);
+    }
   }
 
   private async ingestOne(

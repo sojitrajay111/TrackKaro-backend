@@ -23,6 +23,10 @@ export class DealAlert {
   @Prop()
   targetPriceMinor?: number;
 
+  /** Final price (paise) when the alert was set or last sent; it only alerts again below this. */
+  @Prop()
+  lastAlertedPriceMinor?: number;
+
   @Prop({ required: true, default: true })
   enabled!: boolean;
 

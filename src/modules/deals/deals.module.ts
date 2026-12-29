@@ -12,6 +12,7 @@ import { DealCacheService } from './engine/deal-cache.service';
 import { DealEngineService } from './engine/deal-engine.service';
 import { DealIngestionService } from './engine/deal-ingestion.service';
 import { MarketplaceDealsService } from './engine/marketplace-deals.service';
+import { PriceAlertService } from './engine/price-alert.service';
 import { DEALS_PROVIDERS, DealsProviderRegistry } from './providers/deals-provider.registry';
 import { AmazonDealsProvider } from './providers/amazon.provider';
 import { CuelinksDealsProvider } from './providers/cuelinks.provider';
@@ -68,6 +69,7 @@ import { Product, ProductSchema } from './schemas/product.schema';
     DealEngineService,
     DealCacheService,
     MarketplaceDealsService,
+    PriceAlertService,
   ],
   exports: [DealsService, MarketplaceDealsService],
 })

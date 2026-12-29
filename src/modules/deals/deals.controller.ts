@@ -19,6 +19,7 @@ import { DealsService } from './deals.service';
 import { TrackDealDto } from './dto/track-deal.dto';
 import { SetDealAlertDto } from './dto/set-deal-alert.dto';
 import { MarketplaceDealsService } from './engine/marketplace-deals.service';
+import { PriceAlertService } from './engine/price-alert.service';
 import { DealsEngineMode } from './types';
 
 @Controller('deals')
@@ -26,6 +27,7 @@ export class DealsController {
   constructor(
     private readonly dealsService: DealsService,
     private readonly marketplaceDealsService: MarketplaceDealsService,
+    private readonly priceAlertService: PriceAlertService,
   ) {}
 
   @Get()
@@ -117,7 +119,8 @@ export class DealsController {
   @UseGuards(CronSecretGuard)
   @Get('check-tracked')
   @Post('check-tracked')
-  checkTracked() {
-    return this.dealsService.checkTrackedDealsForPriceDrops();
+  async checkTracked() {
+    const legacy = await this.dealsService.checkTrackedDealsForPriceDrops();
+    return { ...legacy, priceAlerts: await this.priceAlertService.checkPriceAlerts() };
   }
 }

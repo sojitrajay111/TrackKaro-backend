@@ -81,6 +81,10 @@ export class MerchantOffer {
   @Prop({ required: true })
   observedAt!: Date;
 
+  /** Last time the daily price-alert job tried to re-check this price, successful or not. */
+  @Prop()
+  priceCheckedAt?: Date;
+
   declare createdAt: Date;
 }
 
