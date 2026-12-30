@@ -589,8 +589,6 @@ export class DealsService {
     deals: ProviderDealResult[],
     profile: UserFinancialProfile,
   ): Promise<PublicDeal[]> {
-    const expiryMinStr = new Date(Date.now() + 86400000 * 7).toISOString().split('T')[0];
-
     // Clear stale untracked deals in whichever categories this batch is about to replace, rather
     // than re-deriving a category from the free-text `query` (which providers' categories don't
     // necessarily share a vocabulary with) — a general, provider-agnostic replace-on-refresh.
@@ -627,7 +625,7 @@ export class DealsService {
         deliveryChargeMinor: toMinorUnits(d.deliveryCharge),
         finalPriceMinor: toMinorUnits(d.finalPrice),
         savingsAmountMinor: toMinorUnits(d.savingsAmount),
-        expiryDate: d.expiryDate || expiryMinStr,
+        expiryDate: d.expiryDate,
         bestReason: d.bestReason || 'Deal from ' + providerId,
         rating: d.rating,
         imageUrl: d.imageUrl || this.getCategoryFallbackImage(d.category, d.title),
@@ -669,7 +667,8 @@ export class DealsService {
       deliveryCharge: toMajorUnits(doc.deliveryChargeMinor),
       finalPrice: toMajorUnits(doc.finalPriceMinor),
       savingsAmount: toMajorUnits(doc.savingsAmountMinor),
-      expiryDate: doc.expiryDate,
+      // Only Cuelinks sends real end dates. Others used to be saved with a made-up one.
+      expiryDate: doc.sourceType === 'cuelinks' ? doc.expiryDate : undefined,
       bestReason: doc.bestReason,
       rating: doc.rating,
       imageUrl: doc.imageUrl,
@@ -705,5 +704,7 @@ export function shouldAlertPriceDrop(deal: {
 }): boolean {
   if (!deal.tracked || !deal.targetPriceMinor) return false;
   if (deal.currentPriceMinor > deal.targetPriceMinor) return false;
-  return deal.lastAlertedPriceMinor === undefined || deal.currentPriceMinor < deal.lastAlertedPriceMinor;
+  return (
+    deal.lastAlertedPriceMinor === undefined || deal.currentPriceMinor < deal.lastAlertedPriceMinor
+  );
 }

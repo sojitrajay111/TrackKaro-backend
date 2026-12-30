@@ -41,8 +41,9 @@ export class Deal {
   @Prop({ required: true })
   savingsAmountMinor!: number;
 
-  @Prop({ required: true })
-  expiryDate!: string;
+  /** Only when the store gave an end date. */
+  @Prop()
+  expiryDate?: string;
 
   @Prop({ required: true })
   bestReason!: string;

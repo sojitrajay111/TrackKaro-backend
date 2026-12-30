@@ -35,6 +35,10 @@ export class GroupMember {
 
   @Prop({ required: true, enum: GROUP_MEMBER_STATUSES, default: 'ghost' })
   status!: GroupMemberStatus;
+
+  /** Set when the person left. The slot stays because their name is on past expenses. */
+  @Prop({ type: Date, default: null })
+  leftAt?: Date | null;
 }
 
 export const GroupMemberSchema = SchemaFactory.createForClass(GroupMember);
@@ -62,6 +66,10 @@ export class ExpenseGroup {
    * Off: who-owes-whom stays pairwise, exactly as the expenses were paid and split. */
   @Prop({ type: Boolean, default: true })
   simplifyDebts!: boolean;
+
+  /** Users who archived this group. Archiving only tidies their own list. */
+  @Prop({ type: [{ type: MongooseSchema.Types.ObjectId, ref: 'User' }], default: [] })
+  archivedBy!: Types.ObjectId[];
 
   declare createdAt: Date;
 }

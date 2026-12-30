@@ -49,11 +49,14 @@ function makeExpense(groupId: Types.ObjectId, addedBy: Types.ObjectId | undefine
     splits: [
       { memberName: 'You', amountMinor: 300_00 },
       { memberName: 'Chetan', amountMinor: 300_00 },
-      { memberName: 'Meera', amountMinor: 300_00, confirmedTransactionId: new Types.ObjectId().toString() },
+      {
+        memberName: 'Meera',
+        amountMinor: 300_00,
+        confirmedTransactionId: new Types.ObjectId().toString(),
+      },
     ],
   };
   expense.save = jest.fn(async () => expense);
-  expense.deleteOne = jest.fn(async () => undefined);
   return expense;
 }
 
@@ -87,8 +90,7 @@ function build() {
   const expenseModel = {
     findOne: jest.fn((filter: { _id: unknown; groupId: unknown }) => ({
       exec: async () =>
-        allExpenses.find((e) => same(e._id, filter._id) && same(e.groupId, filter.groupId)) ??
-        null,
+        allExpenses.find((e) => same(e._id, filter._id) && same(e.groupId, filter.groupId)) ?? null,
     })),
     find: jest.fn((filter: Record<string, any>) => {
       const ids: unknown[] = filter.groupId?.$in ?? [filter.groupId];
@@ -107,7 +109,10 @@ function build() {
     syncGroupShare: jest.fn().mockResolvedValue(undefined),
     removeGroupShares: jest.fn().mockResolvedValue(undefined),
   };
-  const users = { findById: jest.fn(async () => ({ name: 'Someone' })) };
+  const users = {
+    findById: jest.fn(async () => ({ name: 'Someone' })),
+    upiIdsFor: jest.fn(async () => new Map()),
+  };
   const service = new GroupsService(
     groupModel as any,
     expenseModel as any,
@@ -227,7 +232,7 @@ describe('GroupsService — who may edit or delete a group expense', () => {
       const { service, group, byCreator, transactions } = build();
       const confirmedId = byCreator.splits[2].confirmedTransactionId;
       await service.deleteExpense(s(actor), s(group._id), s(byCreator._id));
-      expect(byCreator.deleteOne).toHaveBeenCalled();
+      expect(byCreator.deletedAt).toBeInstanceOf(Date);
       expect(transactions.removeGroupShares).toHaveBeenCalledWith([confirmedId]);
     });
 
@@ -236,7 +241,7 @@ describe('GroupsService — who may edit or delete a group expense', () => {
       await expect(
         service.deleteExpense(s(MEMBER), s(group._id), s(byCreator._id)),
       ).rejects.toBeInstanceOf(ForbiddenException);
-      expect(byCreator.deleteOne).not.toHaveBeenCalled();
+      expect(byCreator.deletedAt).toBeUndefined();
       expect(transactions.removeGroupShares).not.toHaveBeenCalled();
       expect(notifications.create).not.toHaveBeenCalled();
     });
@@ -246,7 +251,7 @@ describe('GroupsService — who may edit or delete a group expense', () => {
       await expect(
         service.deleteExpense(s(MEMBER), s(group._id), s(legacy._id)),
       ).rejects.toBeInstanceOf(ForbiddenException);
-      expect(legacy.deleteOne).not.toHaveBeenCalled();
+      expect(legacy.deletedAt).toBeUndefined();
     });
 
     it('forbids someone outside the group', async () => {
@@ -254,7 +259,7 @@ describe('GroupsService — who may edit or delete a group expense', () => {
       await expect(
         service.deleteExpense(s(STRANGER), s(group._id), s(byCreator._id)),
       ).rejects.toBeInstanceOf(ForbiddenException);
-      expect(byCreator.deleteOne).not.toHaveBeenCalled();
+      expect(byCreator.deletedAt).toBeUndefined();
     });
 
     it('reports an unknown group as NotFound', async () => {

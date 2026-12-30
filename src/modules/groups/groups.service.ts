@@ -27,8 +27,17 @@ import { UpdateGroupExpenseDto } from './dto/update-group-expense.dto';
 import { RecordSettlementDto } from './dto/record-settlement.dto';
 import { DebtSimplificationService, MemberBalance } from './services/debt-simplification.service';
 import { ExpenseGroup, ExpenseGroupDocument } from './schemas/expense-group.schema';
-import { GroupExpense, GroupExpenseDocument } from './schemas/group-expense.schema';
+import {
+  ExpenseChange,
+  ExpenseHistoryAction,
+  GroupExpense,
+  GroupExpenseDocument,
+} from './schemas/group-expense.schema';
 import { localDateKey } from '@/common/date/local-date.util';
+
+/** Leaves out deleted expenses (also matches older ones saved before `deletedAt` existed). */
+const LIVE = { deletedAt: null };
+const MAX_HISTORY_ENTRIES = 50;
 
 const INVITE_CODE_PREFIX = 'TK';
 const INVITE_CODE_RANDOM_LENGTH = 8;
@@ -60,6 +69,10 @@ export interface PublicGroupMember {
   linkedUserId?: string | null;
   status?: 'ghost' | 'registered';
   isCurrentUser?: boolean;
+  /** From the member's own profile, so others can pay them. */
+  upiId?: string;
+  /** Left the group; kept only because past expenses mention them. */
+  hasLeft?: boolean;
 }
 
 export interface PublicGroupExpenseSplit {
@@ -86,6 +99,19 @@ export interface PublicGroupExpense {
   settlementTo?: string;
 }
 
+export interface PublicDeletedExpense extends PublicGroupExpense {
+  deletedAt: string;
+  deletedBy: string;
+}
+
+export interface PublicExpenseHistoryEntry {
+  action: ExpenseHistoryAction | 'created';
+  at: string;
+  by: string;
+  /** Amounts are in rupees; `paidBy` and `member` are names as the caller sees them. */
+  changes: { field: ExpenseChange['field']; member?: string; from?: string; to?: string }[];
+}
+
 export interface PublicExpenseGroup {
   id: string;
   name: string;
@@ -98,6 +124,8 @@ export interface PublicExpenseGroup {
   createdAt: string;
   /** Splitwise-style "Simplify group debts" (true unless switched off). */
   simplifyDebts: boolean;
+  /** The caller archived it (only affects their own list). */
+  archived: boolean;
 }
 
 export interface GroupInvitePreview {
@@ -153,7 +181,10 @@ export function reconcileSplitsToTotal<T extends { memberName: string; amountMin
   const fits = (s: T) => s.amountMinor + diff >= 0;
   let target = splits.findIndex((s) => s.memberName === paidBy && fits(s));
   if (target < 0) {
-    target = splits.reduce((best, s, i) => (s.amountMinor > splits[best].amountMinor ? i : best), 0);
+    target = splits.reduce(
+      (best, s, i) => (s.amountMinor > splits[best].amountMinor ? i : best),
+      0,
+    );
     if (!fits(splits[target])) return splits;
   }
   return splits.map((s, i) => (i === target ? { ...s, amountMinor: s.amountMinor + diff } : s));
@@ -298,11 +329,12 @@ export class GroupsService {
 
     const groupIds = groups.map((g) => g._id);
     const expenses = await this.expenseModel
-      .find({ groupId: { $in: groupIds } })
+      .find({ groupId: { $in: groupIds }, ...LIVE })
       .sort({ date: -1, createdAt: -1 })
       .exec();
 
     const creators = new Map<string, Promise<string>>();
+    const upiIds = await this.memberUpiIds(groups);
     return Promise.all(
       groups.map(async (group) =>
         this.assemble(
@@ -310,7 +342,17 @@ export class GroupsService {
           expenses.filter((e) => e.groupId.equals(group._id)),
           userId,
           await this.viewerNames(group, userId, creators),
+          upiIds,
         ),
+      ),
+    );
+  }
+
+  /** UPI IDs of the people linked to these groups, by user id. */
+  private memberUpiIds(groups: ExpenseGroupDocument[]): Promise<Map<string, string>> {
+    return this.usersService.upiIdsFor(
+      groups.flatMap((g) =>
+        g.members.flatMap((m) => (m.linkedUserId ? [m.linkedUserId.toString()] : [])),
       ),
     );
   }
@@ -348,13 +390,14 @@ export class GroupsService {
       members,
     });
 
-    return this.assemble(group, [], userId);
+    return this.assemble(group, [], userId, SAME_NAMES, await this.memberUpiIds([group]));
   }
 
   async previewInvite(inviteCode: string): Promise<GroupInvitePreview> {
     const cleanCode = inviteCode.trim().toUpperCase();
     // Old short codes are no longer accepted, even if a group still has one stored.
-    if (!isStrongInviteCode(cleanCode)) throw new NotFoundException('Invalid or expired invite code');
+    if (!isStrongInviteCode(cleanCode))
+      throw new NotFoundException('Invalid or expired invite code');
     const group = await this.groupModel.findOne({ inviteCode: cleanCode }).exec();
     if (!group) throw new NotFoundException('Invalid or expired invite code');
 
@@ -373,7 +416,8 @@ export class GroupsService {
 
   async joinGroup(userId: string, dto: JoinGroupDto): Promise<PublicExpenseGroup> {
     const cleanCode = dto.inviteCode.trim().toUpperCase();
-    if (!isStrongInviteCode(cleanCode)) throw new NotFoundException('Invalid or expired invite code');
+    if (!isStrongInviteCode(cleanCode))
+      throw new NotFoundException('Invalid or expired invite code');
     const group = await this.groupModel.findOne({ inviteCode: cleanCode }).exec();
     if (!group) throw new NotFoundException('Invalid or expired invite code');
 
@@ -384,10 +428,16 @@ export class GroupsService {
 
     if (alreadyLinked) {
       const expenses = await this.expenseModel
-        .find({ groupId: group._id })
+        .find({ groupId: group._id, ...LIVE })
         .sort({ date: -1, createdAt: -1 })
         .exec();
-      return this.assemble(group, expenses, userId, await this.viewerNames(group, userId));
+      return this.assemble(
+        group,
+        expenses,
+        userId,
+        await this.viewerNames(group, userId),
+        await this.memberUpiIds([group]),
+      );
     }
 
     let joinedMemberName = '';
@@ -401,6 +451,7 @@ export class GroupsService {
       }
       member.linkedUserId = userObjId;
       member.status = 'registered';
+      member.leftAt = null;
       joinedMemberName = member.name;
     } else if (dto.memberName) {
       const name = dto.memberName.trim();
@@ -430,10 +481,16 @@ export class GroupsService {
     );
 
     const expenses = await this.expenseModel
-      .find({ groupId: group._id })
+      .find({ groupId: group._id, ...LIVE })
       .sort({ date: -1, createdAt: -1 })
       .exec();
-    return this.assemble(group, expenses, userId, await this.viewerNames(group, userId));
+    return this.assemble(
+      group,
+      expenses,
+      userId,
+      await this.viewerNames(group, userId),
+      await this.memberUpiIds([group]),
+    );
   }
 
   async update(userId: string, groupId: string, dto: UpdateGroupDto): Promise<PublicExpenseGroup> {
@@ -458,6 +515,7 @@ export class GroupsService {
           phone: m.phone?.trim() || existing?.phone,
           linkedUserId: existing ? existing.linkedUserId : null,
           status: existing ? existing.status : ('ghost' as const),
+          leftAt: existing?.leftAt ?? null,
         };
       });
 
@@ -469,12 +527,13 @@ export class GroupsService {
           phone: undefined,
           linkedUserId: new Types.ObjectId(userId),
           status: 'registered' as const,
+          leftAt: null,
         });
       }
 
       // Check if any deleted member has existing expenses/splits
       const newMemberNames = new Set(newMembers.map((m) => m.name.toLowerCase()));
-      const expenses = await this.expenseModel.find({ groupId: group._id }).exec();
+      const expenses = await this.expenseModel.find({ groupId: group._id, ...LIVE }).exec();
       for (const exp of expenses) {
         if (!newMemberNames.has(exp.paidBy.toLowerCase())) {
           throw new BadRequestException(
@@ -500,11 +559,11 @@ export class GroupsService {
     await group.save();
 
     const expenses = await this.expenseModel
-      .find({ groupId: group._id })
+      .find({ groupId: group._id, ...LIVE })
       .sort({ date: -1, createdAt: -1 })
       .exec();
 
-    return this.assemble(group, expenses, userId);
+    return this.assemble(group, expenses, userId, SAME_NAMES, await this.memberUpiIds([group]));
   }
 
   async remove(userId: string, groupId: string): Promise<void> {
@@ -542,6 +601,13 @@ export class GroupsService {
       if (!memberNames.has(split.memberName)) {
         throw new BadRequestException(`"${split.memberName}" is not a member of this group.`);
       }
+    }
+    const left = new Set(group.members.filter((m) => m.leftAt).map((m) => m.name));
+    const leftName = [dto.paidBy, ...dto.splits.map((s) => s.memberName)].find((m) => left.has(m));
+    if (leftName) {
+      throw new BadRequestException(
+        `"${leftName}" has left this group and can't be added to new expenses.`,
+      );
     }
 
     const totalAmountMinor = toMinorUnits(dto.totalAmount);
@@ -599,7 +665,9 @@ export class GroupsService {
         ? { splits: input.splits.map((s) => ({ ...s, memberName: viewer.store(s.memberName) })) }
         : {}),
     };
-    const expense = await this.expenseModel.findOne({ _id: expenseId, groupId: group._id }).exec();
+    const expense = await this.expenseModel
+      .findOne({ _id: expenseId, groupId: group._id, ...LIVE })
+      .exec();
     if (!expense) {
       throw new NotFoundException('Expense not found');
     }
@@ -629,28 +697,36 @@ export class GroupsService {
 
     const names = await this.notificationNames(group, userId);
     const changes: string[] = [];
+    // The same changes as data, for the expense's history.
+    const log: ExpenseChange[] = [];
 
     if (dto.title !== undefined && dto.title !== oldTitle) {
       changes.push(`Title: "${oldTitle}" → "${dto.title}"`);
+      log.push({ field: 'title', from: oldTitle, to: dto.title });
       expense.title = dto.title;
     }
     if (dto.totalAmount !== undefined && dto.totalAmount !== oldAmount) {
       changes.push(`Amount: ${formatINR(oldAmount)} → ${formatINR(dto.totalAmount)}`);
+      log.push({ field: 'amount', from: String(oldAmount), to: String(dto.totalAmount) });
     }
     if (dto.paidBy !== undefined && dto.paidBy !== oldPaidBy) {
       changes.push(`Paid by: ${names.label(oldPaidBy)} → ${names.label(dto.paidBy)}`);
+      log.push({ field: 'paidBy', from: oldPaidBy, to: dto.paidBy });
       expense.paidBy = dto.paidBy;
     }
     if (dto.date !== undefined && dto.date !== oldDate) {
       changes.push(`Date: ${oldDate} → ${dto.date}`);
+      log.push({ field: 'date', from: oldDate, to: dto.date });
       expense.date = dto.date;
     }
     if (dto.splitType !== undefined && dto.splitType !== oldSplitType) {
       changes.push(`Split Type: ${oldSplitType} → ${dto.splitType}`);
+      log.push({ field: 'splitType', from: oldSplitType, to: dto.splitType });
       expense.splitType = dto.splitType;
     }
     if (dto.notes !== undefined && dto.notes !== expense.notes) {
       changes.push(`Notes: ${expense.notes || 'none'} → ${dto.notes || 'none'}`);
+      log.push({ field: 'notes', from: expense.notes, to: dto.notes });
       expense.notes = dto.notes;
     }
 
@@ -693,15 +769,18 @@ export class GroupsService {
           const prevAmt = oldMap.get(member);
           if (prevAmt === undefined) {
             splitChanges.push(`+${names.label(member)} added (${formatINR(newAmt)})`);
+            log.push({ field: 'share', member, to: String(newAmt) });
           } else if (Math.abs(prevAmt - newAmt) > 0.01) {
             splitChanges.push(
               `${names.label(member)}: ${formatINR(prevAmt)} → ${formatINR(newAmt)}`,
             );
+            log.push({ field: 'share', member, from: String(prevAmt), to: String(newAmt) });
           }
         }
         for (const [member, prevAmt] of oldMap.entries()) {
           if (!newMap.has(member)) {
             splitChanges.push(`-${names.label(member)} removed (was ${formatINR(prevAmt)})`);
+            log.push({ field: 'share', member, from: String(prevAmt) });
           }
         }
         if (splitChanges.length > 0) {
@@ -711,11 +790,16 @@ export class GroupsService {
 
       expense.totalAmountMinor = totalAmountMinor;
       // Only fresh splits are reconciled; stored ones are Mongoose subdocuments, left as they are.
-      expense.splits = (dto.splits !== undefined
-        ? reconcileSplitsToTotal(splitsMinor, totalAmountMinor, dto.paidBy ?? expense.paidBy)
-        : splitsMinor) as any;
+      expense.splits = (
+        dto.splits !== undefined
+          ? reconcileSplitsToTotal(splitsMinor, totalAmountMinor, dto.paidBy ?? expense.paidBy)
+          : splitsMinor
+      ) as any;
     }
 
+    if (log.length > 0) {
+      this.addHistory(expense, 'edited', await this.storedNameOf(group, userId), log);
+    }
     await expense.save();
 
     // Keep confirmed personal copies in step: new amount/title/date, or gone if the member left.
@@ -751,7 +835,9 @@ export class GroupsService {
 
   async deleteExpense(userId: string, groupId: string, expenseId: string): Promise<void> {
     const group = await this.findGroupForUser(userId, groupId);
-    const expense = await this.expenseModel.findOne({ _id: expenseId, groupId: group._id }).exec();
+    const expense = await this.expenseModel
+      .findOne({ _id: expenseId, groupId: group._id, ...LIVE })
+      .exec();
     if (!expense) {
       throw new NotFoundException('Expense not found');
     }
@@ -765,8 +851,14 @@ export class GroupsService {
     const confirmedIds = (expense.splits || [])
       .map((s) => s.confirmedTransactionId)
       .filter((id): id is string => Boolean(id));
-    await expense.deleteOne();
-    // Shares people had confirmed into their own spending go with it.
+    // Kept for a while so it can be restored (see DELETED_EXPENSE_KEEP_DAYS).
+    expense.deletedAt = new Date();
+    expense.deletedBy = await this.storedNameOf(group, userId);
+    for (const split of expense.splits) split.confirmedTransactionId = undefined;
+    this.addHistory(expense, 'deleted', expense.deletedBy);
+    await expense.save();
+    // Shares people had confirmed into their own spending go with it; after a restore they are
+    // offered for confirming again.
     await this.transactionsService.removeGroupShares(confirmedIds);
 
     const delNames = await this.notificationNames(group, userId);
@@ -776,6 +868,175 @@ export class GroupsService {
       `Group Expense Deleted: "${title}"`,
       `${delNames.actor} deleted it from "${group.name}":\n• Amount: ${formatINR(amount)}\n• Paid by: ${delNames.label(paidBy)}\n• Involved: ${splitCount} members (balances recalculated)`,
     );
+  }
+
+  /** Expenses deleted in the last 30 days, newest deletion first. */
+  async getDeletedExpenses(userId: string, groupId: string): Promise<PublicDeletedExpense[]> {
+    const group = await this.findGroupForUser(userId, groupId);
+    const viewer = await this.viewerNames(group, userId);
+    const expenses = await this.expenseModel
+      .find({ groupId: group._id, deletedAt: { $ne: null } })
+      .sort({ deletedAt: -1 })
+      .exec();
+    return expenses.map((e) => ({
+      ...this.toPublicExpense(e, this.canModifyExpense(group, e, userId), viewer),
+      deletedAt: (e.deletedAt as Date).toISOString(),
+      deletedBy: viewer.show(e.deletedBy ?? ''),
+    }));
+  }
+
+  async restoreExpense(
+    userId: string,
+    groupId: string,
+    expenseId: string,
+  ): Promise<PublicGroupExpense> {
+    const group = await this.findGroupForUser(userId, groupId);
+    const expense = await this.expenseModel
+      .findOne({ _id: expenseId, groupId: group._id, deletedAt: { $ne: null } })
+      .exec();
+    if (!expense) throw new NotFoundException('Deleted expense not found');
+    this.assertCanModifyExpense(group, expense, userId);
+
+    // Someone removed from the group since then would bring back a debt nobody can settle.
+    const members = new Set(group.members.map((m) => m.name));
+    const missing = [expense.paidBy, ...expense.splits.map((s) => s.memberName)].find(
+      (name) => !members.has(name),
+    );
+    if (missing) {
+      throw new ConflictException(
+        `"${missing}" is no longer in this group. Add them back before restoring this expense.`,
+      );
+    }
+
+    expense.deletedAt = null;
+    expense.deletedBy = undefined;
+    this.addHistory(expense, 'restored', await this.storedNameOf(group, userId));
+    await expense.save();
+
+    const names = await this.notificationNames(group, userId);
+    await this.broadcastGroupActivity(
+      group,
+      userId,
+      `Group Expense Restored: "${expense.title}"`,
+      `${names.actor} restored it in "${group.name}" (${formatINR(toMajorUnits(expense.totalAmountMinor))}, balances recalculated)`,
+      expense._id.toString(),
+    );
+    return this.toPublicExpense(expense, true, await this.viewerNames(group, userId));
+  }
+
+  /** Who added the expense and every change since, newest first. */
+  async getExpenseHistory(
+    userId: string,
+    groupId: string,
+    expenseId: string,
+  ): Promise<PublicExpenseHistoryEntry[]> {
+    const group = await this.findGroupForUser(userId, groupId);
+    const expense = await this.expenseModel.findOne({ _id: expenseId, groupId: group._id }).exec();
+    if (!expense) throw new NotFoundException('Expense not found');
+
+    const { show } = await this.viewerNames(group, userId);
+    const isName = (field: ExpenseChange['field']) => field === 'paidBy';
+    const entries: PublicExpenseHistoryEntry[] = (expense.history ?? []).map((h) => ({
+      action: h.action,
+      at: h.at.toISOString(),
+      by: show(h.by),
+      changes: h.changes.map((c) => ({
+        field: c.field,
+        member: c.member && show(c.member),
+        from: c.from && isName(c.field) ? show(c.from) : c.from,
+        to: c.to && isName(c.field) ? show(c.to) : c.to,
+      })),
+    }));
+    return [
+      {
+        action: 'created' as const,
+        at: expense.createdAt.toISOString(),
+        by: expense.userId
+          ? show(await this.storedNameOf(group, expense.userId.toString()))
+          : 'A member',
+        changes: [],
+      },
+      ...entries,
+    ].reverse();
+  }
+
+  /** The name this person has in the group as stored, or their account name if they left it. */
+  private async storedNameOf(group: ExpenseGroupDocument, userId: string): Promise<string> {
+    const [member] = await this.getMyMemberNames(group, userId);
+    return member ?? ((await this.usersService.findById(userId))?.name?.trim() || 'A member');
+  }
+
+  private addHistory(
+    expense: GroupExpenseDocument,
+    action: ExpenseHistoryAction,
+    by: string,
+    changes: ExpenseChange[] = [],
+  ): void {
+    expense.history = [...(expense.history ?? []), { action, at: new Date(), by, changes }].slice(
+      -MAX_HISTORY_ENTRIES,
+    );
+  }
+
+  /**
+   * Leaves a group someone else owns. With money still owed either way it is refused unless
+   * `force` is set, which the apps send only after asking.
+   */
+  async leaveGroup(userId: string, groupId: string, force = false): Promise<void> {
+    const group = await this.findGroupForUser(userId, groupId);
+    if (group.userId.toString() === userId) {
+      throw new BadRequestException(
+        "You own this group, so you can't leave it. Archive or delete it.",
+      );
+    }
+    const mine = await this.getMyMemberNames(group, userId);
+
+    const expenses = await this.expenseModel.find({ groupId: group._id }).exec();
+    let netMinor = 0;
+    const onRecord = new Set<string>();
+    for (const e of expenses) {
+      onRecord.add(e.paidBy);
+      e.splits.forEach((s) => onRecord.add(s.memberName));
+      if (e.deletedAt) continue;
+      if (mine.has(e.paidBy)) netMinor += e.totalAmountMinor;
+      for (const s of e.splits) if (mine.has(s.memberName)) netMinor -= s.amountMinor;
+    }
+    if (netMinor !== 0 && !force) {
+      throw new ConflictException(
+        `You are not settled up in this group: ${
+          netMinor > 0 ? 'you are owed' : 'you owe'
+        } ${formatINR(toMajorUnits(Math.abs(netMinor)))}.`,
+      );
+    }
+
+    const names = await this.notificationNames(group, userId);
+    // Past expenses refer to members by name, so only a member on none of them can be removed.
+    group.members = group.members.filter((m) => !mine.has(m.name) || onRecord.has(m.name));
+    for (const m of group.members) {
+      if (!mine.has(m.name)) continue;
+      m.linkedUserId = null;
+      m.status = 'ghost';
+      m.leftAt = new Date();
+    }
+    group.archivedBy = (group.archivedBy ?? []).filter((id) => id.toString() !== userId);
+    await group.save();
+
+    await this.broadcastGroupActivity(
+      group,
+      userId,
+      'Member Left Group',
+      `${names.actor} left ${group.name}`,
+    );
+  }
+
+  async setArchived(userId: string, groupId: string, archived: boolean): Promise<void> {
+    const group = await this.findGroupForUser(userId, groupId);
+    const userObjId = new Types.ObjectId(userId);
+    await this.groupModel
+      .updateOne(
+        { _id: group._id },
+        archived ? { $addToSet: { archivedBy: userObjId } } : { $pull: { archivedBy: userObjId } },
+      )
+      .exec();
   }
 
   async recordSettlement(
@@ -827,7 +1088,7 @@ export class GroupsService {
 
   async getBalances(userId: string, groupId: string): Promise<GroupBalances> {
     const group = await this.findGroupForUser(userId, groupId);
-    const expenses = await this.expenseModel.find({ groupId: group._id }).exec();
+    const expenses = await this.expenseModel.find({ groupId: group._id, ...LIVE }).exec();
 
     const balances = new Map<string, number>();
     group.members.forEach((m) => balances.set(m.name, 0));
@@ -872,7 +1133,7 @@ export class GroupsService {
 
     const groupIds = groups.map((g) => g._id);
     const expenses = await this.expenseModel
-      .find({ groupId: { $in: groupIds }, isSettlement: { $ne: true } })
+      .find({ groupId: { $in: groupIds }, isSettlement: { $ne: true }, ...LIVE })
       .sort({ date: -1, createdAt: -1 })
       .exec();
 
@@ -916,7 +1177,9 @@ export class GroupsService {
     dto: ConfirmGroupExpenseDto,
   ): Promise<PublicTransaction> {
     const group = await this.findGroupForUser(userId, groupId);
-    const expense = await this.expenseModel.findOne({ _id: expenseId, groupId: group._id }).exec();
+    const expense = await this.expenseModel
+      .findOne({ _id: expenseId, groupId: group._id, ...LIVE })
+      .exec();
     if (!expense) throw new NotFoundException('Expense not found');
 
     const myNames = await this.getMyMemberNames(group, userId);
@@ -947,6 +1210,7 @@ export class GroupsService {
       .updateOne(
         {
           _id: expense._id,
+          ...LIVE,
           [`splits.${splitIndex}.memberName`]: split.memberName,
           [field]: { $in: [null] }, // matches unset too
         },
@@ -1039,6 +1303,7 @@ export class GroupsService {
     expenses: GroupExpenseDocument[],
     currentUserId?: string,
     names: ViewerNames = SAME_NAMES,
+    upiIds: Map<string, string> = new Map(),
   ): PublicExpenseGroup {
     const userObjId = currentUserId ? new Types.ObjectId(currentUserId) : null;
     const isOwner = userObjId ? group.userId.equals(userObjId) : false;
@@ -1068,6 +1333,8 @@ export class GroupsService {
           (userObjId && m.linkedUserId && m.linkedUserId.equals(userObjId)) ||
           (isOwner && m.name.toLowerCase() === 'you'),
         ),
+        upiId: m.linkedUserId ? upiIds.get(m.linkedUserId.toString()) : undefined,
+        hasLeft: Boolean(m.leftAt),
       })),
       expenses: expenses.map((e) =>
         this.toPublicExpense(
@@ -1078,6 +1345,7 @@ export class GroupsService {
       ),
       createdAt: group.createdAt.toISOString().split('T')[0],
       simplifyDebts: group.simplifyDebts !== false,
+      archived: (group.archivedBy ?? []).some((id) => id.toString() === currentUserId),
     };
   }
 
@@ -1093,7 +1361,9 @@ export class GroupsService {
       canEdit,
       groupId: doc.groupId.toString(),
       title:
-        from && to && doc.title === `${from} paid ${to}` ? `${show(from)} paid ${show(to)}` : doc.title,
+        from && to && doc.title === `${from} paid ${to}`
+          ? `${show(from)} paid ${show(to)}`
+          : doc.title,
       totalAmount: toMajorUnits(doc.totalAmountMinor),
       paidBy: show(doc.paidBy),
       date: doc.date,

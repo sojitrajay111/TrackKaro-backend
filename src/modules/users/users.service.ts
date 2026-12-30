@@ -10,6 +10,7 @@ export interface PublicUser {
   email: string;
   name: string;
   phone?: string;
+  upiId?: string;
   gender?: 'male' | 'female' | 'other' | 'unspecified';
   customCategories?: CustomCategory[];
 }
@@ -29,6 +30,17 @@ export class UsersService {
 
   async findById(id: string | Types.ObjectId): Promise<UserDocument | null> {
     return this.userModel.findById(id).exec();
+  }
+
+  /** UPI IDs of these users, keyed by user id. People without one are left out. */
+  async upiIdsFor(userIds: string[]): Promise<Map<string, string>> {
+    if (userIds.length === 0) return new Map();
+    const users = await this.userModel
+      .find({ _id: { $in: [...new Set(userIds)] }, upiId: { $nin: [null, ''] } })
+      .select('upiId')
+      .lean()
+      .exec();
+    return new Map(users.map((u) => [u._id.toString(), u.upiId as string]));
   }
 
   async create(data: {
@@ -69,6 +81,7 @@ export class UsersService {
       email: user.email,
       name: user.name,
       phone: user.phone,
+      upiId: user.upiId || undefined,
       gender: user.gender ?? 'unspecified',
       customCategories: (user.customCategories ?? []).map((c) => ({
         name: c.name,

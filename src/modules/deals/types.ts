@@ -17,7 +17,7 @@ export interface PublicDeal {
   deliveryCharge: number;
   finalPrice: number;
   savingsAmount: number;
-  expiryDate: string;
+  expiryDate?: string;
   bestReason: string;
   rating?: number;
   imageUrl?: string;

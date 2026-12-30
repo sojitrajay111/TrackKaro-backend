@@ -47,14 +47,12 @@ export class GeminiLegacyDealsProvider implements DealsProvider {
     }
 
     const todayStr = localDateKey();
-    const expiryMinStr = new Date(Date.now() + 86400000 * 7).toISOString().split('T')[0];
 
     try {
       const grounded = await this.searchGrounded(
         context.query,
         geminiKey,
         todayStr,
-        expiryMinStr,
         context.profile,
       );
       if (grounded && grounded.length > 0) {
@@ -66,7 +64,6 @@ export class GeminiLegacyDealsProvider implements DealsProvider {
         context.query,
         geminiKey,
         todayStr,
-        expiryMinStr,
         context.profile,
       );
       if (standard.length > 0) {
@@ -126,7 +123,7 @@ export class GeminiLegacyDealsProvider implements DealsProvider {
 
   /** Validates + numerically coerces one raw Gemini JSON object into a ProviderDealResult, or
    * returns null if it doesn't look like a real, usable deal. */
-  private toProviderDeal(d: any, expiryMinStr: string): ProviderDealResult | null {
+  private toProviderDeal(d: any): ProviderDealResult | null {
     const title = String(d?.title || '').trim();
     const platform = String(d?.platform || '').trim();
     const finalGuess = Number(d?.finalPrice || d?.currentPrice || d?.originalPrice) || 0;
@@ -160,8 +157,7 @@ export class GeminiLegacyDealsProvider implements DealsProvider {
       deliveryCharge: Number(d.deliveryCharge) || 0,
       finalPrice: fin,
       savingsAmount: sav,
-      expiryDate: d.expiryDate || expiryMinStr,
-      rating: Number(d.rating) || 4.5,
+      rating: Number(d.rating) || undefined,
       imageUrl: d.imageUrl || undefined,
       dealUrl,
       sourceUrl: d.sourceUrl ? String(d.sourceUrl).trim() : dealUrl,
@@ -180,7 +176,6 @@ export class GeminiLegacyDealsProvider implements DealsProvider {
     query: string | undefined,
     geminiKey: string,
     todayStr: string,
-    expiryMinStr: string,
     profile: UserFinancialProfile,
   ): Promise<ProviderDealResult[] | null> {
     const topCatString =
@@ -273,7 +268,7 @@ Do not wrap in markdown or backticks. Return ONLY the raw JSON array.`;
             const parsed = JSON.parse(rawJson);
             if (Array.isArray(parsed) && parsed.length > 0) {
               const shaped = parsed
-                .map((d: any) => this.toProviderDeal(d, expiryMinStr))
+                .map((d: any) => this.toProviderDeal(d))
                 .filter((d: ProviderDealResult | null): d is ProviderDealResult => d !== null);
               if (shaped.length > 0) return shaped;
             }
@@ -291,7 +286,6 @@ Do not wrap in markdown or backticks. Return ONLY the raw JSON array.`;
     query: string | undefined,
     geminiKey: string,
     todayStr: string,
-    expiryMinStr: string,
     profile: UserFinancialProfile,
   ): Promise<ProviderDealResult[]> {
     const topCatString =
@@ -331,9 +325,7 @@ Return ONLY a valid JSON array matching this format:
     "deliveryCharge": 0,
     "finalPrice": 2799,
     "savingsAmount": 2200,
-    "expiryDate": "${expiryMinStr}",
     "bestReason": "Verified 40% discount on Myntra with active coupon.",
-    "rating": 4.5,
     "dealUrl": "https://www.myntra.com/running-shoes",
     "sourceUrl": "myntra.com",
     "offerConditions": ["Valid on orders above ₹1,499"]
@@ -365,7 +357,7 @@ Return ONLY a valid raw JSON array without markdown backticks.`;
             const parsed = JSON.parse(rawJson);
             if (Array.isArray(parsed) && parsed.length > 0) {
               const shaped = parsed
-                .map((d: any) => this.toProviderDeal(d, expiryMinStr))
+                .map((d: any) => this.toProviderDeal(d))
                 .filter((d: ProviderDealResult | null): d is ProviderDealResult => d !== null);
               if (shaped.length > 0) return shaped;
             }

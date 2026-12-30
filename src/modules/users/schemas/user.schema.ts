@@ -17,6 +17,10 @@ export class User {
   @Prop({ trim: true })
   phone?: string;
 
+  /** UPI ID (name@bank) people in the same groups can pay to. */
+  @Prop({ trim: true })
+  upiId?: string;
+
   /** Optional — used for deal browse suggestions (Amazon search queries). */
   @Prop({ enum: ['male', 'female', 'other', 'unspecified'], default: 'unspecified' })
   gender?: 'male' | 'female' | 'other' | 'unspecified';

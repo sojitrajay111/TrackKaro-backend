@@ -1,10 +1,11 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
   IsIn,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
   ValidateNested,
@@ -40,6 +41,16 @@ export class UpdateProfileDto {
   @IsString()
   @MaxLength(20)
   phone?: string;
+
+  /** UPI ID such as name@okaxis. An empty string removes it. */
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(100)
+  @Matches(/^$|^[a-zA-Z0-9._-]{2,}@[a-zA-Z][a-zA-Z0-9]+$/, {
+    message: 'Enter a valid UPI ID, for example name@okaxis',
+  })
+  upiId?: string;
 
   @IsOptional()
   @IsIn(['male', 'female', 'other', 'unspecified'])

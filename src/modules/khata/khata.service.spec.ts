@@ -75,7 +75,7 @@ const USER_B = new Types.ObjectId().toString();
 
 function build() {
   const model = fakeKhataModel();
-  return { service: new KhataService(model as any), model };
+  return { service: new KhataService(model as any, {} as any), model };
 }
 
 function seedEntry(

@@ -16,6 +16,7 @@ import { ParseObjectIdPipe } from '@/common/pipes/parse-object-id.pipe';
 import { CreateKhataEntryDto } from './dto/create-khata-entry.dto';
 import { QueryKhataDto } from './dto/query-khata.dto';
 import { SettleAllDto } from './dto/settle-all.dto';
+import { SplitWithFriendsDto } from './dto/split-with-friends.dto';
 import { UpdateKhataEntryDto } from './dto/update-khata-entry.dto';
 import { KhataService } from './khata.service';
 
@@ -24,16 +25,19 @@ export class KhataController {
   constructor(private readonly khataService: KhataService) {}
 
   @Get()
-  findAll(
-    @CurrentUser() user: CurrentUserPayload,
-    @Query() query: QueryKhataDto,
-  ) {
+  findAll(@CurrentUser() user: CurrentUserPayload, @Query() query: QueryKhataDto) {
     return this.khataService.findAll(user.userId, query);
   }
 
   @Post()
   create(@CurrentUser() user: CurrentUserPayload, @Body() dto: CreateKhataEntryDto) {
     return this.khataService.create(user.userId, dto);
+  }
+
+  /** One expense split with friends, without a group. */
+  @Post('split')
+  splitWithFriends(@CurrentUser() user: CurrentUserPayload, @Body() dto: SplitWithFriendsDto) {
+    return this.khataService.splitWithFriends(user.userId, dto);
   }
 
   @Patch(':id')
