@@ -43,15 +43,6 @@ export class TransactionsService {
     }
     const amountMinor = toMinorUnits(dto.amount);
 
-    // Threshold must be checked against spend *before* this transaction exists — checkThreshold
-    // sums all persisted expenses in the category and adds `amountMinor` itself, so creating
-    // the transaction first would double-count it.
-    if (dto.type === 'expense') {
-      void this.budgetsService.checkThreshold(userId, dto.category, amountMinor).catch(() => {
-        // Non-blocking background threshold check
-      });
-    }
-
     const doc = await this.transactionModel.create({
       userId: new Types.ObjectId(userId),
       title: dto.title,
@@ -65,6 +56,12 @@ export class TransactionsService {
       people: dto.people,
       notes: dto.notes,
     });
+
+    // After the save, because checkThreshold totals the saved expenses. Awaited, because a
+    // serverless instance may be frozen once the response is sent; a failure never fails the save.
+    if (dto.type === 'expense') {
+      await this.budgetsService.checkThreshold(userId, dto.category).catch(() => {});
+    }
 
     // No notification: the user just did this themselves, so it would only be noise.
     // Notifications are for things they didn't do (budget alerts, group activity, due dates).

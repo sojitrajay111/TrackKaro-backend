@@ -1,8 +1,9 @@
 import { getModelToken, MongooseModule } from '@nestjs/mongoose';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 
+import { localDateKey } from '@/common/date/local-date.util';
 import { NotificationsModule } from '@/modules/notifications/notifications.module';
 import { NotificationsService } from '@/modules/notifications/notifications.service';
 import {
@@ -50,23 +51,38 @@ describe('BudgetsService.checkThreshold', () => {
     await mongod.stop();
   });
 
+  /** Saves an expense dated today (or `date`), then checks the budget, as TransactionsService does. */
+  const spend = async (userId: string, category: string, amountMinor: number, date = localDateKey()) => {
+    await transactionModel.create({
+      userId: new Types.ObjectId(userId),
+      title: 'Expense',
+      merchant: 'Shop',
+      amountMinor,
+      type: 'expense',
+      category,
+      date,
+      paymentMethod: 'UPI',
+    });
+    await budgetsService.checkThreshold(userId, category);
+  };
+
   it('does nothing when no budget is set for the category', async () => {
     const userId = freshUserId();
-    await budgetsService.checkThreshold(userId, 'Food', 100_00);
+    await spend(userId, 'Food', 100_00);
     expect(await notificationsService.findAll(userId)).toHaveLength(0);
   });
 
   it('does nothing under 80% of the limit', async () => {
     const userId = freshUserId();
     await budgetsService.upsert(userId, 'Food', 1000); // ₹1000 limit
-    await budgetsService.checkThreshold(userId, 'Food', 500_00); // ₹500 spent — 50%
+    await spend(userId, 'Food', 500_00); // ₹500 spent — 50%
     expect(await notificationsService.findAll(userId)).toHaveLength(0);
   });
 
   it('fires a near-limit alert at 80%-99% of the budget', async () => {
     const userId = freshUserId();
     await budgetsService.upsert(userId, 'Shopping', 1000); // ₹1000 limit
-    await budgetsService.checkThreshold(userId, 'Shopping', 850_00); // ₹850 — 85%
+    await spend(userId, 'Shopping', 850_00); // ₹850 — 85%
 
     const notifications = await notificationsService.findAll(userId);
     expect(notifications).toHaveLength(1);
@@ -78,20 +94,9 @@ describe('BudgetsService.checkThreshold', () => {
     const userId = freshUserId();
     await budgetsService.upsert(userId, 'Travel', 1000); // ₹1000 limit
 
-    // Simulate ₹700 already spent in this category from earlier transactions in current month.
-    await transactionModel.create({
-      userId,
-      title: 'Flight',
-      merchant: 'IndiGo',
-      amountMinor: 700_00,
-      type: 'expense',
-      category: 'Travel',
-      date: new Date().toISOString(),
-      paymentMethod: 'UPI',
-    });
-
+    await spend(userId, 'Travel', 700_00);
     // Adding ₹400 more pushes total to ₹1100 — over the ₹1000 limit.
-    await budgetsService.checkThreshold(userId, 'Travel', 400_00);
+    await spend(userId, 'Travel', 400_00);
 
     const notifications = await notificationsService.findAll(userId);
     expect(notifications).toHaveLength(1);
@@ -103,18 +108,32 @@ describe('BudgetsService.checkThreshold', () => {
     await budgetsService.upsert(userId, 'Food', 1000); // ₹1000 limit
 
     // First transaction crosses 85%
-    await budgetsService.checkThreshold(userId, 'Food', 850_00);
+    await spend(userId, 'Food', 850_00);
     expect(await notificationsService.findAll(userId)).toHaveLength(1);
 
     // Second transaction still in near-limit range (87%) should NOT create duplicate alert
-    await budgetsService.checkThreshold(userId, 'Food', 20_00);
+    await spend(userId, 'Food', 20_00);
     expect(await notificationsService.findAll(userId)).toHaveLength(1);
+  });
+
+  it('counts the new expense once in the alert', async () => {
+    const userId = freshUserId();
+    await budgetsService.upsert(userId, 'Education', 1500);
+    await spend(userId, 'Education', 799_00); // 53%: counted twice it would be over the limit
+    expect(await notificationsService.findAll(userId)).toHaveLength(0);
+  });
+
+  it('ignores an expense dated in another month', async () => {
+    const userId = freshUserId();
+    await budgetsService.upsert(userId, 'Rent', 1000);
+    await spend(userId, 'Rent', 5000_00, '2020-01-15');
+    expect(await notificationsService.findAll(userId)).toHaveLength(0);
   });
 
   it('never fires when the limit is 0 (budget effectively disabled)', async () => {
     const userId = freshUserId();
     await budgetsService.upsert(userId, 'Health', 0);
-    await budgetsService.checkThreshold(userId, 'Health', 10_000_00);
+    await spend(userId, 'Health', 10_000_00);
     expect(await notificationsService.findAll(userId)).toHaveLength(0);
   });
 });

@@ -163,10 +163,14 @@ describe('TransactionsService', () => {
       expect(model.create.mock.calls[0][0].amountMinor).toBe(30);
     });
 
-    it('checks the budget threshold in paise for expenses only', async () => {
-      const { service, budgets } = build();
+    it('checks the budget threshold for expenses only, after saving', async () => {
+      const { service, model, budgets } = build();
+      budgets.checkThreshold.mockImplementationOnce(async () => {
+        expect(model.store).toHaveLength(1); // already saved, so it's counted exactly once
+      });
       await service.create(USER_A, baseDto);
-      expect(budgets.checkThreshold).toHaveBeenCalledWith(USER_A, 'Food', 12345);
+      expect(model.store).toHaveLength(1);
+      expect(budgets.checkThreshold).toHaveBeenCalledWith(USER_A, 'Food');
 
       budgets.checkThreshold.mockClear();
       await service.create(USER_A, { ...baseDto, type: 'income' });

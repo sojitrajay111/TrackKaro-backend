@@ -7,6 +7,8 @@ export const TRANSACTION_TYPES = ['expense', 'income'] as const;
 export type TransactionType = (typeof TRANSACTION_TYPES)[number];
 
 export const PAYMENT_METHODS = ['UPI', 'Credit Card', 'Debit Card', 'Cash', 'Net Banking'] as const;
+export const TRANSACTION_SCOPES = ['Personal', 'Work', 'Family'] as const;
+
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
 @Schema({ timestamps: true })
@@ -38,7 +40,7 @@ export class Transaction {
   @Prop({ type: [String] })
   people?: string[];
 
-  @Prop({ type: String, enum: ['Personal', 'Work', 'Family'], default: 'Personal' })
+  @Prop({ type: String, enum: TRANSACTION_SCOPES, default: 'Personal' })
   scope?: string;
 
   @Prop()

@@ -16,6 +16,7 @@ import { CategoryName, MAX_CATEGORY_LENGTH } from '@/common/constants/categories
 import {
   PAYMENT_METHODS,
   PaymentMethod,
+  TRANSACTION_SCOPES,
   TRANSACTION_TYPES,
   TransactionType,
 } from '../schemas/transaction.schema';
@@ -60,9 +61,8 @@ export class CreateTransactionDto {
   people?: string[];
 
   @IsOptional()
-  @IsString()
-  @MaxLength(20)
-  scope?: string;
+  @IsIn(TRANSACTION_SCOPES)
+  scope?: (typeof TRANSACTION_SCOPES)[number];
 
   @IsOptional()
   @IsString()

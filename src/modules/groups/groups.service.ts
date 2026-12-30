@@ -129,6 +129,13 @@ export interface PendingGroupConfirmation {
   suggestedCategory: CategoryName;
 }
 
+/** Turns stored member names into the ones a given person sees, and back. */
+interface ViewerNames {
+  show: (storedName: string) => string;
+  store: (shownName: string) => string;
+}
+const SAME_NAMES: ViewerNames = { show: (name) => name, store: (name) => name };
+
 /** Old app builds round each member's share, so up to ₹1 of difference is still accepted… */
 const SPLIT_SUM_TOLERANCE_MINOR = 100; // ₹1
 
@@ -186,6 +193,38 @@ export class GroupsService {
           'A member';
 
     return { label: (memberName) => (isYou(memberName) ? youName : memberName), actor: actorName };
+  }
+
+  /**
+   * Member names as `userId` reads and writes them. The creator is stored as "You", which only
+   * reads right for the creator: everyone else gets the creator's real name, and that name is
+   * turned back into "You" when they save. `cache` saves looking up the same creator twice.
+   */
+  private async viewerNames(
+    group: ExpenseGroupDocument,
+    userId: string,
+    cache = new Map<string, Promise<string>>(),
+  ): Promise<ViewerNames> {
+    const isYou = (name: string) => name.trim().toLowerCase() === 'you';
+    const youMember = group.members.find((m) => isYou(m.name));
+    const creatorId = (youMember?.linkedUserId ?? group.userId).toString();
+    if (!youMember || creatorId === userId) return SAME_NAMES;
+
+    let lookup = cache.get(creatorId);
+    if (!lookup) {
+      lookup = this.usersService.findById(creatorId).then((u) => u?.name?.trim() ?? '');
+      cache.set(creatorId, lookup);
+    }
+    const realName = await lookup;
+    let shown = realName && !isYou(realName) ? realName : 'Group owner';
+    // Names identify members, so the creator can't share one with somebody else in the group.
+    const taken = new Set(group.members.map((m) => m.name.trim().toLowerCase()));
+    while (taken.has(shown.toLowerCase())) shown = `${shown} (owner)`;
+
+    return {
+      show: (name) => (isYou(name) ? shown : name),
+      store: (name) => (name === shown ? youMember.name : name),
+    };
   }
 
   /** "TK" + 8 characters from a cryptographic RNG: about 1.1 trillion codes, not guessable. */
@@ -263,11 +302,15 @@ export class GroupsService {
       .sort({ date: -1, createdAt: -1 })
       .exec();
 
-    return groups.map((group) =>
-      this.assemble(
-        group,
-        expenses.filter((e) => e.groupId.equals(group._id)),
-        userId,
+    const creators = new Map<string, Promise<string>>();
+    return Promise.all(
+      groups.map(async (group) =>
+        this.assemble(
+          group,
+          expenses.filter((e) => e.groupId.equals(group._id)),
+          userId,
+          await this.viewerNames(group, userId, creators),
+        ),
       ),
     );
   }
@@ -344,7 +387,7 @@ export class GroupsService {
         .find({ groupId: group._id })
         .sort({ date: -1, createdAt: -1 })
         .exec();
-      return this.assemble(group, expenses, userId);
+      return this.assemble(group, expenses, userId, await this.viewerNames(group, userId));
     }
 
     let joinedMemberName = '';
@@ -390,7 +433,7 @@ export class GroupsService {
       .find({ groupId: group._id })
       .sort({ date: -1, createdAt: -1 })
       .exec();
-    return this.assemble(group, expenses, userId);
+    return this.assemble(group, expenses, userId, await this.viewerNames(group, userId));
   }
 
   async update(userId: string, groupId: string, dto: UpdateGroupDto): Promise<PublicExpenseGroup> {
@@ -481,9 +524,15 @@ export class GroupsService {
   async addExpense(
     userId: string,
     groupId: string,
-    dto: AddGroupExpenseDto,
+    input: AddGroupExpenseDto,
   ): Promise<PublicGroupExpense> {
     const group = await this.findGroupForUser(userId, groupId);
+    const viewer = await this.viewerNames(group, userId);
+    const dto: AddGroupExpenseDto = {
+      ...input,
+      paidBy: viewer.store(input.paidBy),
+      splits: input.splits.map((s) => ({ ...s, memberName: viewer.store(s.memberName) })),
+    };
 
     const memberNames = new Set(group.members.map((m) => m.name));
     if (!memberNames.has(dto.paidBy)) {
@@ -532,16 +581,24 @@ export class GroupsService {
       expense._id.toString(),
     );
 
-    return this.toPublicExpense(expense);
+    return this.toPublicExpense(expense, true, viewer);
   }
 
   async updateExpense(
     userId: string,
     groupId: string,
     expenseId: string,
-    dto: UpdateGroupExpenseDto,
+    input: UpdateGroupExpenseDto,
   ): Promise<PublicGroupExpense> {
     const group = await this.findGroupForUser(userId, groupId);
+    const viewer = await this.viewerNames(group, userId);
+    const dto: UpdateGroupExpenseDto = {
+      ...input,
+      ...(input.paidBy !== undefined ? { paidBy: viewer.store(input.paidBy) } : {}),
+      ...(input.splits !== undefined
+        ? { splits: input.splits.map((s) => ({ ...s, memberName: viewer.store(s.memberName) })) }
+        : {}),
+    };
     const expense = await this.expenseModel.findOne({ _id: expenseId, groupId: group._id }).exec();
     if (!expense) {
       throw new NotFoundException('Expense not found');
@@ -689,7 +746,7 @@ export class GroupsService {
       expense._id.toString(),
     );
 
-    return this.toPublicExpense(expense);
+    return this.toPublicExpense(expense, true, viewer);
   }
 
   async deleteExpense(userId: string, groupId: string, expenseId: string): Promise<void> {
@@ -724,9 +781,15 @@ export class GroupsService {
   async recordSettlement(
     userId: string,
     groupId: string,
-    dto: RecordSettlementDto,
+    input: RecordSettlementDto,
   ): Promise<PublicGroupExpense> {
     const group = await this.findGroupForUser(userId, groupId);
+    const viewer = await this.viewerNames(group, userId);
+    const dto: RecordSettlementDto = {
+      ...input,
+      fromMember: viewer.store(input.fromMember),
+      toMember: viewer.store(input.toMember),
+    };
     const memberNames = new Set(group.members.map((m) => m.name));
 
     if (!memberNames.has(dto.fromMember) || !memberNames.has(dto.toMember)) {
@@ -759,7 +822,7 @@ export class GroupsService {
       `${settleNames.label(dto.fromMember)} paid ${settleNames.label(dto.toMember)} ${formatINR(dto.amount)} in ${group.name}`,
     );
 
-    return this.toPublicExpense(expense);
+    return this.toPublicExpense(expense, true, viewer);
   }
 
   async getBalances(userId: string, groupId: string): Promise<GroupBalances> {
@@ -787,7 +850,14 @@ export class GroupsService {
       ? this.debtSimplificationService.simplify(memberBalances)
       : this.debtSimplificationService.pairwise(expenses);
 
-    return { groupId, totalGroupSpendMinor, members: memberBalances, settlements, simplified };
+    const { show } = await this.viewerNames(group, userId);
+    return {
+      groupId,
+      totalGroupSpendMinor,
+      members: memberBalances.map((m) => ({ ...m, name: show(m.name) })),
+      settlements: settlements.map((s) => ({ ...s, from: show(s.from), to: show(s.to) })),
+      simplified,
+    };
   }
 
   /** Every one of the current user's own split lines, across every group they can access
@@ -808,6 +878,7 @@ export class GroupsService {
 
     const groupById = new Map(groups.map((g) => [g._id.toString(), g]));
     const pending: PendingGroupConfirmation[] = [];
+    const creators = new Map<string, Promise<string>>();
 
     for (const expense of expenses) {
       const group = groupById.get(expense.groupId.toString());
@@ -818,6 +889,7 @@ export class GroupsService {
 
       for (const split of expense.splits) {
         if (!myNames.has(split.memberName) || split.confirmedTransactionId) continue;
+        const { show } = await this.viewerNames(group, userId, creators);
         pending.push({
           groupId: group._id.toString(),
           groupName: group.name,
@@ -825,7 +897,7 @@ export class GroupsService {
           title: expense.title,
           date: expense.date,
           amount: toMajorUnits(split.amountMinor),
-          paidBy: expense.paidBy,
+          paidBy: show(expense.paidBy),
           isPayer: expense.paidBy === split.memberName,
           suggestedCategory: GROUP_CATEGORY_SUGGESTION[group.category] ?? 'Other',
         });
@@ -966,6 +1038,7 @@ export class GroupsService {
     group: ExpenseGroupDocument,
     expenses: GroupExpenseDocument[],
     currentUserId?: string,
+    names: ViewerNames = SAME_NAMES,
   ): PublicExpenseGroup {
     const userObjId = currentUserId ? new Types.ObjectId(currentUserId) : null;
     const isOwner = userObjId ? group.userId.equals(userObjId) : false;
@@ -987,7 +1060,7 @@ export class GroupsService {
       currentMemberName,
       members: group.members.map((m) => ({
         id: m.id,
-        name: m.name,
+        name: names.show(m.name),
         phone: m.phone,
         linkedUserId: m.linkedUserId ? m.linkedUserId.toString() : null,
         status: m.status,
@@ -997,7 +1070,11 @@ export class GroupsService {
         ),
       })),
       expenses: expenses.map((e) =>
-        this.toPublicExpense(e, currentUserId ? this.canModifyExpense(group, e, currentUserId) : false),
+        this.toPublicExpense(
+          e,
+          currentUserId ? this.canModifyExpense(group, e, currentUserId) : false,
+          names,
+        ),
       ),
       createdAt: group.createdAt.toISOString().split('T')[0],
       simplifyDebts: group.simplifyDebts !== false,
@@ -1005,17 +1082,23 @@ export class GroupsService {
   }
 
   /** `canEdit` defaults to true: the single-expense responses go to the person who just added or changed it. */
-  private toPublicExpense(doc: GroupExpenseDocument, canEdit = true): PublicGroupExpense {
+  private toPublicExpense(
+    doc: GroupExpenseDocument,
+    canEdit = true,
+    { show }: ViewerNames = SAME_NAMES,
+  ): PublicGroupExpense {
+    const { settlementFrom: from, settlementTo: to } = doc;
     return {
       id: doc._id.toString(),
       canEdit,
       groupId: doc.groupId.toString(),
-      title: doc.title,
+      title:
+        from && to && doc.title === `${from} paid ${to}` ? `${show(from)} paid ${show(to)}` : doc.title,
       totalAmount: toMajorUnits(doc.totalAmountMinor),
-      paidBy: doc.paidBy,
+      paidBy: show(doc.paidBy),
       date: doc.date,
       splits: doc.splits.map((s) => ({
-        memberName: s.memberName,
+        memberName: show(s.memberName),
         amount: toMajorUnits(s.amountMinor),
         ...(s.shares != null && s.shares >= 1 ? { shares: s.shares } : {}),
         confirmedTransactionId: s.confirmedTransactionId,
@@ -1023,8 +1106,8 @@ export class GroupsService {
       splitType: doc.splitType,
       notes: doc.notes,
       isSettlement: doc.isSettlement,
-      settlementFrom: doc.settlementFrom,
-      settlementTo: doc.settlementTo,
+      settlementFrom: from && show(from),
+      settlementTo: to && show(to),
     };
   }
 }

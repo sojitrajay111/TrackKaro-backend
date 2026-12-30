@@ -59,11 +59,11 @@ export class BudgetsService {
 
   /**
    * Mirrors the original client-side checkBudgetThreshold in app-store.tsx: sums this
-   * category's existing expense transactions for the current calendar month, adds the
-   * amount about to be recorded, and fires a notification at 80% (near limit) or 100%+
-   * (exceeded) of the budget without spamming duplicate alerts on subsequent transactions.
+   * category's saved expenses for the current calendar month and fires a notification at 80%
+   * (near limit) or 100%+ (exceeded) of the budget without spamming duplicate alerts on
+   * subsequent transactions. Call it after saving the new expense, so it's counted once.
    */
-  async checkThreshold(userId: string, category: string, newAmountMinor: number): Promise<void> {
+  async checkThreshold(userId: string, category: string): Promise<void> {
     const budget = await this.budgetModel.findOne({ userId, category }).exec();
     if (!budget || budget.limitMinor <= 0) return;
 
@@ -81,8 +81,7 @@ export class BudgetsService {
       },
       { $group: { _id: null, total: { $sum: '$amountMinor' } } },
     ]);
-    const currentSpentMinor = agg?.total ?? 0;
-    const totalSpentMinor = currentSpentMinor + newAmountMinor;
+    const totalSpentMinor = agg?.total ?? 0;
     const ratio = totalSpentMinor / budget.limitMinor;
 
     if (ratio >= OVER_BUDGET_RATIO) {
