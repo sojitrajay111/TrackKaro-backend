@@ -3,6 +3,7 @@ import {
   nextDayOfMonth,
   parseAmount,
   pastDate,
+  quickVoiceIntent,
   ruleBasedVoiceIntent,
   sanitizeSlots,
 } from './voice-intent-parser';
@@ -14,6 +15,36 @@ const GROUPS = [
   { id: 'g2', name: 'Flat 402' },
 ];
 const parse = (text: string) => ruleBasedVoiceIntent(text, TODAY, GROUPS);
+
+describe('quickVoiceIntent', () => {
+  const quick = (text: string) => quickVoiceIntent(text, TODAY, GROUPS);
+
+  it.each([
+    ['Spent 250 on petrol', { amount: 250, title: 'Petrol', category: 'Fuel', date: TODAY }],
+    ['paid ₹1,200 for groceries yesterday', { amount: 1200, date: '2026-12-09' }],
+    ['Gave Rahul 2000', { personName: 'Rahul', amount: 2000, khataType: 'gave' }],
+    ['gave 5k to Priya', { personName: 'Priya', amount: 5000, khataType: 'gave' }],
+    ['borrowed 500 from Amit', { personName: 'Amit', amount: 500, khataType: 'took' }],
+  ])('reads "%s"', (text, slots) => {
+    expect(quick(text)?.slots).toMatchObject(slots);
+    expect(quick(text)?.missing).toEqual([]);
+  });
+
+  it.each([
+    'Spent 250 on petrol and 100 on milk',
+    'spent 900 on goa trip',
+    'spent 300 on chocolate',
+    'gave tip 50',
+    'gave him 200',
+    'paid 500 for rent tomorrow',
+    'Priya ko 300 diye',
+    'remind me to pay rent',
+    'how much did I spend on food',
+    'spent 500',
+  ])('leaves "%s" to the model', (text) => {
+    expect(quick(text)).toBeNull();
+  });
+});
 
 describe('voice intent rules (no Gemini)', () => {
   it('reads a product search', () => {

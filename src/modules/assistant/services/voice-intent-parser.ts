@@ -764,6 +764,55 @@ export function mergeFollowUp(
   return { intent: previous.intent, slots };
 }
 
+/** One-word items the rules always categorise correctly. */
+const QUICK_ITEMS = new Set(
+  (
+    'petrol diesel fuel cng groceries grocery vegetables milk rent tea chai coffee food lunch ' +
+    'dinner breakfast snacks swiggy zomato pizza medicine medicines doctor uber ola rapido cab ' +
+    'taxi auto train flight movie'
+  ).split(' '),
+);
+/** Words after "gave"/"took" that aren't a person ("gave tip 50"). */
+const NOT_A_PERSON = new Set(
+  (
+    'him her them it us you someone everyone tip tips donation gift advance loan deposit back ' +
+    'away only another about around extra total exactly rent bank salary'
+  ).split(' '),
+);
+const MONEY = String.raw`(?:₹|rs\.?)?\s*\d[\d,]*(?:\.\d+)?\s*k?(?:\s*(?:rs|rupees?))?`;
+const PERSON = String.raw`([a-z]{2,20})(?:\s+(?:bhai|ben))?`;
+const END = String.raw`(?:\s+(?:today|yesterday))?\s*[.!]?$`;
+const QUICK_EXPENSE = new RegExp(
+  String.raw`^(?:i\s+)?(?:spent|paid)\s+${MONEY}\s+(?:on|for)\s+([a-z]+)${END}`,
+  'i',
+);
+const QUICK_KHATA = [
+  new RegExp(String.raw`^(?:i\s+)?(?:gave|lent)\s+${PERSON}\s+${MONEY}${END}`, 'i'),
+  new RegExp(String.raw`^(?:i\s+)?(?:gave|lent)\s+${MONEY}\s+to\s+${PERSON}${END}`, 'i'),
+  new RegExp(String.raw`^(?:i\s+)?(?:took|borrowed)\s+${MONEY}\s+from\s+${PERSON}${END}`, 'i'),
+];
+
+/**
+ * Sentences so plain that the rules can't misread them ("Spent 250 on petrol", "Gave Rahul
+ * 2000"), answered without waiting for the model. Deliberately narrow: anything else is null.
+ */
+export function quickVoiceIntent(
+  text: string,
+  today: string,
+  groups: VoiceGroupRef[] = [],
+): VoiceIntentResult | null {
+  const t = text.trim();
+  if (matchGroup(t, groups)) return null;
+  const item = t.match(QUICK_EXPENSE)?.[1].toLowerCase();
+  const person = QUICK_KHATA.map((re) => t.match(re)?.[1].toLowerCase()).find(Boolean);
+  const isExpense = !!item && QUICK_ITEMS.has(item);
+  const isKhata = !!person && !NAME_STOP.has(person) && !NOT_A_PERSON.has(person);
+  if (!isExpense && !isKhata) return null;
+  const result = ruleBasedVoiceIntent(t, today, groups);
+  const expected: VoiceIntent = isExpense ? 'expense' : 'khata';
+  return result.intent === expected && result.missing.length === 0 ? result : null;
+}
+
 /** Rule-only understanding of a fresh sentence. */
 export function ruleBasedVoiceIntent(
   text: string,

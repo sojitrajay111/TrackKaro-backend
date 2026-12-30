@@ -11,6 +11,8 @@ import { localDateKey } from '@/common/date/local-date.util';
 import { OUTBOUND_MEDIA_TIMEOUT_MS, OUTBOUND_TIMEOUT_MS } from '@/common/http/timeouts';
 
 const TOP_CATEGORY_COUNT = 4;
+/** How long one model may stay silent before a second one is asked as well. */
+const GEMINI_BACKUP_AFTER_MS = 2_500;
 
 @Injectable()
 export class GeminiOrchestratorService {
@@ -105,46 +107,105 @@ export class GeminiOrchestratorService {
   ): Promise<string | null> {
     const systemPrompt = await this.buildFinancialSystemPrompt(userId);
 
-    const candidateModels = ['gemini-3.6-flash', 'gemini-2.5-flash'];
-    for (const model of candidateModels) {
+    return this.raceGemini(
+      ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+      {
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: userText }] }],
+      },
+      { temperature: 0.7, maxOutputTokens: 1024 },
+      apiKey,
+      (reply) => reply.trim() || null,
+    );
+  }
+
+  /**
+   * Asks the first model; if it fails, or hasn't answered after GEMINI_BACKUP_AFTER_MS, asks the
+   * next one too and takes the first usable answer. Someone is waiting, so the whole thing stops
+   * at OUTBOUND_TIMEOUT_MS and returns null. Thinking is off: these tasks don't need it.
+   */
+  private async raceGemini<T>(
+    models: string[],
+    body: Record<string, unknown>,
+    generationConfig: Record<string, unknown>,
+    apiKey: string,
+    read: (text: string) => T | null,
+  ): Promise<T | null> {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(OUTBOUND_TIMEOUT_MS)]);
+
+    const ask = async (model: string): Promise<T | null> => {
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-        const res = await fetch(url, {
-          signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS),
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: {
-              parts: [{ text: systemPrompt }],
-            },
-            contents: [
-              {
-                role: 'user',
-                parts: [{ text: userText }],
-              },
-            ],
-            generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: 1024,
-            },
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (candidateText?.trim()) {
-            return candidateText.trim();
-          }
-        } else {
-          this.logger.warn(`Gemini (${model}) Assistant HTTP ${res.status}`);
+        const thinkingConfig = model.startsWith('gemini-2.5')
+          ? { thinkingBudget: 0 }
+          : { thinkingLevel: 'minimal' };
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+          {
+            signal,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ...body,
+              generationConfig: { ...generationConfig, thinkingConfig },
+            }),
+          },
+        );
+        if (!res.ok) {
+          this.logger.warn(`Gemini (${model}) HTTP ${res.status}`);
+          return null;
         }
-      } catch (err) {
-        this.logger.warn(`Gemini (${model}) Assistant error: ${err}`);
+        const data = await res.json();
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        return typeof text === 'string' ? read(text) : null;
+      } catch (err: unknown) {
+        // Losing the race aborts the slower call; that isn't a failure.
+        if (!controller.signal.aborted)
+          this.logger.warn(`Gemini (${model}) ${err instanceof Error ? err.name : 'error'}`);
+        return null;
       }
-    }
+    };
 
-    return null;
+    return new Promise<T | null>((resolve) => {
+      let next = 0;
+      let running = 0;
+      let done = false;
+      let timer: NodeJS.Timeout | undefined;
+      const finish = (value: T | null) => {
+        done = true;
+        clearTimeout(timer);
+        controller.abort();
+        resolve(value);
+      };
+      const start = () => {
+        clearTimeout(timer);
+        const model = models[next++];
+        running++;
+        if (next < models.length) timer = setTimeout(start, GEMINI_BACKUP_AFTER_MS);
+        void ask(model).then((value) => {
+          if (done) return;
+          running--;
+          if (value !== null) finish(value);
+          else if (next < models.length && !signal.aborted) start();
+          else if (running === 0) finish(null);
+        });
+      };
+      start();
+    });
+  }
+
+  /** `raceGemini` for prompts that answer with a JSON object. */
+  private quickGeminiJson(prompt: string, apiKey: string): Promise<Record<string, unknown> | null> {
+    return this.raceGemini(
+      ['gemini-3.5-flash-lite', 'gemini-2.5-flash'],
+      { contents: [{ parts: [{ text: prompt }] }] },
+      { temperature: 0.1, responseMimeType: 'application/json' },
+      apiKey,
+      (reply) => {
+        const parsed: unknown = JSON.parse(reply);
+        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+      },
+    );
   }
 
   /**
@@ -284,7 +345,7 @@ Guidelines:
 4. Keep replies structured, concise, friendly, and complete with clear bullet points.
 5. If asked about external shopping deals, product discounts, or live market prices, guide the user to check Amazon/Flipkart/Google or explore the Deals tab, and remind them of TrackKaro's personal finance capabilities.`;
   }
-  /** Gemini models tried in order for the JSON helpers below. */
+  /** Gemini models tried in order for speech to text. */
   private static readonly JSON_MODELS = ['gemini-3.6-flash', 'gemini-2.5-flash'];
 
   /** Sends `parts` to Gemini and returns the parsed JSON reply, or null if every model fails. */
@@ -342,7 +403,7 @@ Return strict JSON:
   "priority": "low" | "medium" | "high" (high only if urgent/important/jaruri is said; otherwise "medium"),
   "amount": number of rupees mentioned (e.g. "send 1000 to Amiras" -> 1000), or null
 }`;
-    return this.geminiJson([{ text: prompt }], apiKey);
+    return this.quickGeminiJson(prompt, apiKey);
   }
 
   /**
@@ -403,7 +464,7 @@ Return strict JSON:
   }
 }
 Only fill fields the user actually said (or that follow directly from it). Never invent amounts or names.`;
-    return this.geminiJson([{ text: prompt }], apiKey);
+    return this.quickGeminiJson(prompt, apiKey);
   }
 
   /** Speech to text for the app's voice input (audio recorded on the phone). */

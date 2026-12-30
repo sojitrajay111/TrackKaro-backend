@@ -280,13 +280,25 @@ describe('Assistant Modular Services', () => {
       expect(r.missing).toEqual(['amount']);
     });
 
+    it('answers a plain sentence without calling the model', async () => {
+      process.env.GEMINI_API_KEY = 'test-key';
+      const model = jest.spyOn(geminiOrchestratorService, 'callGeminiVoiceIntent');
+      model.mockClear();
+      const r = await assistantService.understandVoice('u1', {
+        text: 'Spent 250 on petrol',
+        today: '2026-12-10',
+      });
+      expect(r.slots).toMatchObject({ amount: 250, title: 'Petrol', category: 'Fuel' });
+      expect(model).not.toHaveBeenCalled();
+    });
+
     it('falls back to the rules when the model returns a bad intent', async () => {
       process.env.GEMINI_API_KEY = 'test-key';
       jest
         .spyOn(geminiOrchestratorService, 'callGeminiVoiceIntent')
         .mockResolvedValue({ intent: 'hack' });
       const r = await assistantService.understandVoice('u1', {
-        text: 'gave Rahul 2000',
+        text: 'gave Rahul 2000 for tickets',
         today: '2026-12-10',
       });
       expect(r.intent).toBe('khata');

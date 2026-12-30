@@ -35,7 +35,7 @@ The official backend API service for **TrackKaro**, a personal finance, digital 
 | **Runtime & Framework** | Node.js (v18+) · NestJS 10 · TypeScript | Modular, enterprise-grade architecture |
 | **Database & ODM** | MongoDB Atlas · Mongoose 8 | Multi-model persistence (transactions, groups, budgets, deals) |
 | **Authentication** | Passport · JWT (Access + Refresh) · bcrypt | Secure, stateless authentication with session control |
-| **AI & Automation** | Google Gemini (`gemini-3.6-flash`, `gemini-2.5-flash`) over HTTPS; OpenAI `gpt-4o-mini` for chat if a key is set | Conversational copilot, document OCR, natural language parser |
+| **AI & Automation** | Google Gemini (`gemini-3.5-flash-lite`, `gemini-2.5-flash`; `gemini-3.6-flash` for bill photos and speech) over HTTPS; OpenAI `gpt-4o-mini` for chat if a key is set | Conversational copilot, document OCR, natural language parser |
 | **Deals** | RapidAPI Real-Time Amazon Data | Live Amazon India search |
 | **Push** | Firebase Cloud Messaging (`firebase-admin`) | Budget and group activity alerts |
 | **Affiliate & Monetization** | Cuelinks API / Linksredirect | Universal Indian merchant affiliate link resolution |

@@ -22,6 +22,7 @@ import {
   computeMissing,
   isVoiceIntent,
   mergeFollowUp,
+  quickVoiceIntent,
   ruleBasedVoiceIntent,
   ruleSlots,
   sanitizeSlots,
@@ -92,6 +93,10 @@ export class AssistantService {
         slots = merged.slots;
       }
     }
+
+    // A plain sentence needs no model: answer at once.
+    const quick = intent ? null : quickVoiceIntent(text, today, groups);
+    if (quick) return quick;
 
     const geminiKey = process.env.GEMINI_API_KEY;
     const stillMissing = intent ? computeMissing(intent, applyDefaults(intent, slots, today)) : [];
