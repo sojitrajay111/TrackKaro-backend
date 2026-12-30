@@ -31,7 +31,6 @@ function monthKey(back = 0, now = new Date()): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-
 @Injectable()
 export class RuleBasedAssistantService {
   private readonly logger = new Logger(RuleBasedAssistantService.name);
