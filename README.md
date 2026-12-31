@@ -92,8 +92,7 @@ CRON_SECRET=
 
 # Push notifications via Firebase Cloud Messaging (Optional). Firebase console → Project settings →
 # Service accounts → Generate new private key; copy these three fields. Keep the key on one line
-# with literal 
- for line breaks, wrapped in quotes.
+# with literal \n for line breaks, wrapped in quotes.
 FIREBASE_PROJECT_ID=
 FIREBASE_CLIENT_EMAIL=
 FIREBASE_PRIVATE_KEY=
@@ -128,6 +127,7 @@ A summarized listing of available endpoints. All routes require a valid Bearer J
 | `PATCH` / `DELETE` | `/khata/:id` | Edit or delete an entry |
 | `PATCH` | `/khata/:id/toggle` | Settle or reopen an entry |
 | `POST` | `/khata/settle-all` | Settle everything with one person |
+| `POST` | `/khata/split` | Split a bill with friends, without a group |
 | `GET` | `/groups` | List expense groups user is a member of |
 | `POST` | `/groups` | Create an expense group with category |
 | `GET` | `/groups/pending-confirmations` | Walk all user groups and fetch unconfirmed personal expense splits |
@@ -136,6 +136,10 @@ A summarized listing of available endpoints. All routes require a valid Bearer J
 | `POST` | `/groups/join` | Join a group with a code |
 | `POST` | `/groups/:id/expenses` | Add a group expense |
 | `PATCH` / `DELETE` | `/groups/:id/expenses/:expenseId` | Edit or delete an expense (owner or creator only) |
+| `GET` | `/groups/:id/deleted-expenses` | Expenses deleted in the last 30 days |
+| `POST` | `/groups/:id/expenses/:expenseId/restore` | Restore a deleted expense |
+| `GET` | `/groups/:id/expenses/:expenseId/history` | Who changed an expense, and when |
+| `POST` | `/groups/:id/leave`, `/groups/:id/archive` | Leave a group, or hide it from your own list |
 | `POST` | `/groups/:id/settlements` | Record a repayment |
 | `GET` | `/groups/:id/balances` | Balances and suggested payments |
 | `POST` | `/groups/:id/expenses/:expenseId/confirm` | Confirm a shared split into a real personal transaction |
@@ -180,7 +184,7 @@ A summarized listing of available endpoints. All routes require a valid Bearer J
 - **Financial Bounds Validation:** All transaction, budget, reminder, subscription, and group split amounts are bounded with `@Min(0)` and `@Max(100_000_000)` (100 million rupees / 10 crore) to prevent integer overflow and unrealistic inputs.
 - **Budget Threshold Deduplication:** Category budget threshold notifications are evaluated against current calendar month transactions only (`date: { $regex: ^YYYY-MM }`), with persistent `lastAlertedMonth` and `lastAlertedLevel` state on the budget document to prevent duplicate alert spam on subsequent transactions.
 - **Session Revocation:** Authenticated users can revoke all active refresh tokens with `POST /auth/logout-all`, and password resets automatically terminate all existing sessions.
-- **Throttling & Rate Limiting:** Protected with `@nestjs/throttler` (default 100 req/min, with strict 10 req/min for auth 5 req/min for OTP endpoints, 10 req/min for invites, 20 req/min for deal search, 30 req/min for AI and 10 req/min for bill scans and transcription). Counts are kept per server instance.
+- **Throttling & Rate Limiting:** Protected with `@nestjs/throttler` (default 100 req/min, with strict 10 req/min for auth, 5 req/min for OTP endpoints, 10 req/min for invites, 20 req/min for deal search, 30 req/min for AI and 10 req/min for bill scans and transcription). Counts are kept per server instance.
 - **Request IDs:** Every response carries `X-Request-Id`, which also appears in errors and in one JSON log line per request (never bodies).
 - **Security Headers:** Enforced via `helmet` across all API responses.
 
