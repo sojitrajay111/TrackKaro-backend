@@ -114,7 +114,7 @@ describe('the assistant starter prompts', () => {
   it.each([
     ['Remind me tomorrow at 9 AM to pay electricity bill', 'Pay electricity bill'],
     ['कल सुबह 9 बजे बिजली बिल भरने का रिमाइंडर दें', 'बिजली बिल भरने'],
-    ['કાલે સવારે 9 વાગે લાઈટ બિલ ભરવાનું યાદ અપાવો', 'લાઈટ બિલ ભરવા'],
+    ['કાલે સવારે 9 વાગે લાઈટ બિલ ભરવાનું યાદ અપાવો', 'લાઈટ બિલ ભરવાનું'],
   ])('%s', (text, title) => {
     expect(isTaskIntent(text)).toBe(true);
     expect(ruleBasedTaskParse(text, TODAY)).toMatchObject({
@@ -122,6 +122,38 @@ describe('the assistant starter prompts', () => {
       dueDate: '2026-10-27',
       dueTime: '09:00',
     });
+  });
+});
+
+describe('"remind me" phrases leave nothing behind in the title', () => {
+  it.each([
+    // The reported sentences
+    ['कल शाम 5 बजे रेंट भरना है, याद दिला देना', 'रेंट भरना है'],
+    ['Kal shaam 5 baje rent bharna hai, yaad dila dena', 'Rent bharna hai'],
+    ['કાલે સાંજે 5 વાગે રેન્ટ ભરવાનું યાદ અપાવો', 'રેન્ટ ભરવાનું'],
+    ['Remind me tomorrow at 5 PM to pay rent', 'Pay rent'],
+    // Other endings of the same phrases
+    ['कल शाम 5 बजे रेंट भरना है, याद दिला दो।', 'रेंट भरना है'],
+    ['कल शाम 5 बजे रेंट भरने की याद दिला दीजिएगा', 'रेंट भरने'],
+    ['याद दिला देना, कल शाम 5 बजे रेंट भरना है', 'रेंट भरना है'],
+    ['Kal shaam 5 baje rent bharna hai yaad dila do', 'Rent bharna hai'],
+    ['Yaad dila dena ki kal shaam 5 baje rent bharna hai', 'Rent bharna hai'],
+    ['કાલે સાંજે 5 વાગે રેન્ટ ભરવાનું યાદ કરાવી દેજો', 'રેન્ટ ભરવાનું'],
+    // After a noun the Gujarati ending is only a joining word
+    ['કાલે સાંજે 5 વાગે લાઈટ બિલનું યાદ અપાવો', 'લાઈટ બિલ'],
+    ['કાલે સાંજે 5 વાગે દવાની યાદ અપાવજો', 'દવા'],
+  ])('%s → %s', (text, title) => {
+    expect(ruleBasedTaskParse(text, '2026-12-31')).toMatchObject({
+      title,
+      dueDate: '2027-01-01',
+      dueTime: '17:00',
+    });
+  });
+
+  it('keeps "dena" when it is the task itself', () => {
+    expect(ruleBasedTaskParse('kal Ramesh ko paise dena hai', '2026-12-31').title).toBe(
+      'Ramesh ko paise dena hai',
+    );
   });
 });
 

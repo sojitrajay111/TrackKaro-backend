@@ -209,8 +209,18 @@ function cleanTitle(text: string, timeMatch?: string): string {
     )
     .replace(/\bremind\s+me\b/gi, ' ')
     .replace(/\breminder\b/gi, ' ')
+    // "remind me" in Hinglish, Hindi and Gujarati, with the helper verb ("yaad dila dena")
     .replace(
-      /\b(?:yaad\s+dila(?:na|o|ye|jo)?|yaad\s+karav(?:jo|o)?)\b|(?:का|की|के|को)?\s*(?:याद\s*दिला(?:ना|ओ|एं|एँ|इए)?|रिमाइंडर\s*(?:दें|दो|दीजिए|देना|लगाओ|सेट\s*करो)?)|(?:નું|ની|નો)?\s*(?:યાદ\s*(?:કરાવ|અપાવ)(?:જો|શો|ો)?|રિમાઇન્ડર\s*(?:આપો|મૂકો)?)/gi,
+      /\byaad\s+(?:dila(?:na|o|ye|jo|iye|iyega|\s+(?:dena|do|de|dein|dijiye|dijiyega))?|(?:karav|apav)(?:jo|o|i\s+(?:dejo|desho|do))?)\b/gi,
+      ' ',
+    )
+    .replace(
+      /(?:का|की|के|को)?\s*(?:याद\s*(?:दिला|करा)(?:ना|ओ|एं|एँ|इएगा|इयेगा|इए|इये|\s*(?:देना|दो|दें|दे|दीजिएगा|दीजियेगा|दीजिए|दीजिये)(?![\u0900-\u0963]))?|रिमाइंडर\s*(?:दें|दो|दीजिए|देना|लगाओ|सेट\s*करो)?)/g,
+      ' ',
+    )
+    // નું/ની/નો goes after a noun ("બિલનું", "દવાની") but is part of a verb ("ભરવાનું"), so it stays there
+    .replace(
+      /(?:(?:(?<!વા)|(?<=\sદવા))(?:નું|ની|નો))?\s*(?:યાદ\s*(?:કરાવ|અપાવ|દેવડાવ)(?:જો|શો|ો|ી\s*(?:દેજો|દેશો|દો))?|રિમાઇન્ડર\s*(?:આપો|મૂકો)?)/g,
       ' ',
     )
     // dates
@@ -246,7 +256,7 @@ function cleanTitle(text: string, timeMatch?: string): string {
   }
   t = t
     .replace(/\s+/g, ' ')
-    .replace(/[.,!?]+$/, '')
+    .replace(/^[\s.,!?।]+|[\s.,!?।]+$/g, '')
     .trim();
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
 }
