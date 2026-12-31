@@ -1,7 +1,5 @@
 import { UserFinancialProfile } from './types';
 
-export type DealUserGender = 'male' | 'female' | 'other' | 'unspecified';
-
 const MALE_DEFAULTS = [
   'men formal shirts',
   'men jeans pants',
@@ -60,27 +58,4 @@ export function resolveDefaultDealSearchQuery(
   }
 
   return NEUTRAL_DEFAULTS[0];
-}
-
-export function listDefaultDealSearchQueries(
-  profile?: Pick<UserFinancialProfile, 'gender' | 'topCategories'>,
-  limit = 6,
-): string[] {
-  const gender = profile?.gender ?? 'unspecified';
-  const pool =
-    gender === 'female' ? FEMALE_DEFAULTS : gender === 'male' ? MALE_DEFAULTS : NEUTRAL_DEFAULTS;
-
-  const fromCategories = (profile?.topCategories ?? [])
-    .map((c) => CATEGORY_SEARCH[c.category])
-    .filter(Boolean) as string[];
-
-  const merged: string[] = [];
-  for (const q of [...pool, ...fromCategories]) {
-    const key = q.toLowerCase();
-    if (!merged.some((existing) => existing.toLowerCase() === key)) {
-      merged.push(q);
-    }
-    if (merged.length >= limit) break;
-  }
-  return merged.slice(0, limit);
 }

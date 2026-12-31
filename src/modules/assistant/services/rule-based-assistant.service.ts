@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
 import { CategoryName } from '@/common/constants/categories';
 import { formatINR } from '@/common/money/money.util';
@@ -33,8 +33,6 @@ function monthKey(back = 0, now = new Date()): string {
 
 @Injectable()
 export class RuleBasedAssistantService {
-  private readonly logger = new Logger(RuleBasedAssistantService.name);
-
   constructor(
     private readonly transactionsService: TransactionsService,
     private readonly dealsService: DealsService,
