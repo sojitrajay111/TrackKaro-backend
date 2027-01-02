@@ -193,7 +193,11 @@ export class TransactionsService {
         { $group: { _id: '$category', totalMinor: { $sum: '$amountMinor' }, count: { $sum: 1 } } },
       ])
       .exec();
-    return rows.map((r) => ({ category: r._id, total: toMajorUnits(r.totalMinor), count: r.count }));
+    return rows.map((r) => ({
+      category: r._id,
+      total: toMajorUnits(r.totalMinor),
+      count: r.count,
+    }));
   }
 
   /** All-time income and expense totals in rupees. */

@@ -174,7 +174,8 @@ describe('AuthService', () => {
   });
   describe('password reset codes', () => {
     const mail = () => moduleRef.get(MailService).sendPasswordResetOtp as jest.Mock;
-    const otpModel = () => moduleRef.get<Model<PasswordResetOtp>>(getModelToken(PasswordResetOtp.name));
+    const otpModel = () =>
+      moduleRef.get<Model<PasswordResetOtp>>(getModelToken(PasswordResetOtp.name));
     const requestCode = async () => {
       await otpModel().deleteMany({}).exec();
       mail().mockClear();
@@ -187,7 +188,11 @@ describe('AuthService', () => {
       const wrong = code === '000000' ? '111111' : '000000';
       const results = await Promise.allSettled(
         Array.from({ length: 10 }, () =>
-          authService.resetPassword({ email: credentials.email, otp: wrong, newPassword: 'newpass123' }),
+          authService.resetPassword({
+            email: credentials.email,
+            otp: wrong,
+            newPassword: 'newpass123',
+          }),
         ),
       );
       const incorrect = results.filter(
@@ -196,7 +201,11 @@ describe('AuthService', () => {
       expect(incorrect).toHaveLength(5);
       // The code is used up now, even the right one.
       await expect(
-        authService.resetPassword({ email: credentials.email, otp: code, newPassword: 'newpass123' }),
+        authService.resetPassword({
+          email: credentials.email,
+          otp: code,
+          newPassword: 'newpass123',
+        }),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 

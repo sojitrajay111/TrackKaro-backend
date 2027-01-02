@@ -100,7 +100,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
       return this.claim(filter, method, path);
     }
     if (existing.method !== method || existing.path !== path) {
-      throw new UnprocessableEntityException('Idempotency-Key was already used for another request');
+      throw new UnprocessableEntityException(
+        'Idempotency-Key was already used for another request',
+      );
     }
     if (existing.state !== 'done') {
       // A claim this old belongs to a request that died mid-write (e.g. a killed serverless

@@ -172,7 +172,12 @@ describe('AccountService.deleteAccount', () => {
     await service.deleteAccount(id.toString(), 'right-pass');
 
     const unlinkAt = calls.indexOf('groups.updateMany');
-    for (const name of [...DOMAINS, 'notifications', 'dealAlerts.deleteMany', 'dealClicks.deleteMany']) {
+    for (const name of [
+      ...DOMAINS,
+      'notifications',
+      'dealAlerts.deleteMany',
+      'dealClicks.deleteMany',
+    ]) {
       expect(calls.indexOf(name)).toBeLessThan(unlinkAt);
     }
     for (const name of ['refreshTokens.deleteMany', 'otps.deleteMany', 'users.deleteOne']) {

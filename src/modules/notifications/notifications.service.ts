@@ -74,11 +74,9 @@ export class NotificationsService {
 
     // Push to the user's devices. Awaited (not fire-and-forget) because a serverless instance
     // may be frozen once the response is sent; a push failure never fails the caller.
-    await this.dispatchPushToUser(userId, data.title, data.message, pushData).catch(
-      (err) => {
-        this.logger.warn(`Failed to dispatch remote push: ${err.message}`);
-      },
-    );
+    await this.dispatchPushToUser(userId, data.title, data.message, pushData).catch((err) => {
+      this.logger.warn(`Failed to dispatch remote push: ${err.message}`);
+    });
   }
 
   /** Saves this device's FCM token (one entry per token; the newest few are kept). */

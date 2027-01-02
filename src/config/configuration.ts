@@ -68,7 +68,8 @@ export default (): AppConfig => ({
   cuelinks: {
     apiKey: process.env.CUELINKS_API_KEY ?? '',
     channelId: process.env.CUELINKS_CHANNEL_ID ?? '',
-    affiliateLinksEnabled: (process.env.CUELINKS_AFFILIATE_LINKS ?? '').trim().toLowerCase() === 'on',
+    affiliateLinksEnabled:
+      (process.env.CUELINKS_AFFILIATE_LINKS ?? '').trim().toLowerCase() === 'on',
   },
   rapidapi: {
     key: process.env.RAPIDAPI_KEY ?? '',

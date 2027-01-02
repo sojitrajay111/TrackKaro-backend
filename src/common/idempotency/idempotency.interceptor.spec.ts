@@ -21,7 +21,10 @@ function fakeModel() {
   const rows: Rec[] = [];
   const find = (f: { userId: Types.ObjectId; key: string }) =>
     rows.find((r) => r.userId.equals(f.userId) && r.key === f.key);
-  const exec = <T>(v: T) => ({ exec: () => Promise.resolve(v), lean: () => ({ exec: () => Promise.resolve(v) }) });
+  const exec = <T>(v: T) => ({
+    exec: () => Promise.resolve(v),
+    lean: () => ({ exec: () => Promise.resolve(v) }),
+  });
   return {
     rows,
     create: jest.fn(async (doc: Omit<Rec, 'updatedAt'>) => {
@@ -32,7 +35,11 @@ function fakeModel() {
     updateOne: jest.fn((f, update) => {
       const row = find(f);
       let modifiedCount = 0;
-      if (row && (!f.state || row.state === f.state) && (!f.updatedAt || row.updatedAt < f.updatedAt.$lt)) {
+      if (
+        row &&
+        (!f.state || row.state === f.state) &&
+        (!f.updatedAt || row.updatedAt < f.updatedAt.$lt)
+      ) {
         Object.assign(row, update.$set);
         modifiedCount = 1;
       }
@@ -64,7 +71,10 @@ describe('IdempotencyInterceptor', () => {
   });
 
   const run = (c: ReturnType<typeof ctx>, handler = jest.fn(() => of({ id: 'tx1' }))) =>
-    firstValueFrom(interceptor.intercept(c, { handle: handler }) as never).then((body) => ({ body, handler }));
+    firstValueFrom(interceptor.intercept(c, { handle: handler }) as never).then((body) => ({
+      body,
+      handler,
+    }));
 
   it('passes requests without the header straight through', async () => {
     const { body, handler } = await run(ctx());
@@ -75,7 +85,10 @@ describe('IdempotencyInterceptor', () => {
 
   it('runs a keyed write once and replays the stored response on a repeat', async () => {
     const first = await run(ctx({ 'idempotency-key': 'q1' }));
-    const second = await run(ctx({ 'idempotency-key': 'q1' }), jest.fn(() => of({ id: 'tx2' })));
+    const second = await run(
+      ctx({ 'idempotency-key': 'q1' }),
+      jest.fn(() => of({ id: 'tx2' })),
+    );
     expect(first.body).toEqual({ id: 'tx1' });
     expect(second.body).toEqual({ id: 'tx1' });
     expect(second.handler).not.toHaveBeenCalled();
@@ -83,16 +96,24 @@ describe('IdempotencyInterceptor', () => {
 
   it('answers 409 while the first request is still running', async () => {
     model.rows.push({
-      userId: new Types.ObjectId(USER_ID), key: 'q1', method: 'POST', path: '/transactions',
-      state: 'pending', updatedAt: new Date(),
+      userId: new Types.ObjectId(USER_ID),
+      key: 'q1',
+      method: 'POST',
+      path: '/transactions',
+      state: 'pending',
+      updatedAt: new Date(),
     });
     await expect(run(ctx({ 'idempotency-key': 'q1' }))).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('takes over an abandoned pending claim', async () => {
     model.rows.push({
-      userId: new Types.ObjectId(USER_ID), key: 'q1', method: 'POST', path: '/transactions',
-      state: 'pending', updatedAt: new Date(Date.now() - 10 * 60 * 1000),
+      userId: new Types.ObjectId(USER_ID),
+      key: 'q1',
+      method: 'POST',
+      path: '/transactions',
+      state: 'pending',
+      updatedAt: new Date(Date.now() - 10 * 60 * 1000),
     });
     const { body, handler } = await run(ctx({ 'idempotency-key': 'q1' }));
     expect(body).toEqual({ id: 'tx1' });
@@ -102,14 +123,19 @@ describe('IdempotencyInterceptor', () => {
 
   it('rejects a key reused on a different route', async () => {
     await run(ctx({ 'idempotency-key': 'q1' }));
-    await expect(run(ctx({ 'idempotency-key': 'q1' }, 'DELETE', '/transactions/x'))).rejects.toBeInstanceOf(
-      UnprocessableEntityException,
-    );
+    await expect(
+      run(ctx({ 'idempotency-key': 'q1' }, 'DELETE', '/transactions/x')),
+    ).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
   it('releases the key when the write fails, so a retry runs it', async () => {
     const boom = new Error('db down');
-    await expect(run(ctx({ 'idempotency-key': 'q1' }), jest.fn(() => throwError(() => boom)))).rejects.toBe(boom);
+    await expect(
+      run(
+        ctx({ 'idempotency-key': 'q1' }),
+        jest.fn(() => throwError(() => boom)),
+      ),
+    ).rejects.toBe(boom);
     expect(model.rows).toHaveLength(0);
     const retry = await run(ctx({ 'idempotency-key': 'q1' }));
     expect(retry.handler).toHaveBeenCalledTimes(1);

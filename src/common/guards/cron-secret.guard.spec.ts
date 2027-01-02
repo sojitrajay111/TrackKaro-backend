@@ -42,11 +42,15 @@ describe('shouldAlertPriceDrop', () => {
 
   it('does not alert twice at the same price, but does on a further drop', () => {
     expect(shouldAlertPriceDrop({ ...base, lastAlertedPriceMinor: 900 })).toBe(false);
-    expect(shouldAlertPriceDrop({ ...base, currentPriceMinor: 850, lastAlertedPriceMinor: 900 })).toBe(true);
+    expect(
+      shouldAlertPriceDrop({ ...base, currentPriceMinor: 850, lastAlertedPriceMinor: 900 }),
+    ).toBe(true);
   });
 
   it('does not alert when tracking just started at the current price', () => {
-    expect(shouldAlertPriceDrop({ ...base, currentPriceMinor: 1000, lastAlertedPriceMinor: 1000 })).toBe(false);
+    expect(
+      shouldAlertPriceDrop({ ...base, currentPriceMinor: 1000, lastAlertedPriceMinor: 1000 }),
+    ).toBe(false);
   });
 
   it('does not alert above target or when untracked', () => {

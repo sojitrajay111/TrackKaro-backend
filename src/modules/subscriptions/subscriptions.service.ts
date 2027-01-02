@@ -24,10 +24,7 @@ export interface PublicSubscription {
 
 const MONTHS_PER_YEAR = 12;
 
-const getAnnualCostMinor = (
-  amountMinor: number,
-  cycle: Subscription['billingCycle'],
-): number => {
+const getAnnualCostMinor = (amountMinor: number, cycle: Subscription['billingCycle']): number => {
   if (cycle === 'Monthly') return amountMinor * 12;
   if (cycle === 'Quarterly') return amountMinor * 4;
   return amountMinor;
@@ -131,10 +128,7 @@ export class SubscriptionsService {
   async sumRedundantMonthlyEquivalent(userId: string): Promise<number> {
     const docs = await this.subscriptionModel.find({ userId }).exec();
     const redundant = this.withComputedRedundancy(docs).filter((s) => s.isRedundant);
-    const rupees = redundant.reduce(
-      (acc, sub) => acc + sub.annualCost / MONTHS_PER_YEAR,
-      0,
-    );
+    const rupees = redundant.reduce((acc, sub) => acc + sub.annualCost / MONTHS_PER_YEAR, 0);
     return Math.round(rupees);
   }
 
@@ -154,7 +148,9 @@ export class SubscriptionsService {
     const redundantIds = new Set<string>();
     for (const group of byCategory.values()) {
       if (group.length < 2) continue;
-      const cheapest = group.reduce((min, s) => (s.annualCostMinor < min.annualCostMinor ? s : min));
+      const cheapest = group.reduce((min, s) =>
+        s.annualCostMinor < min.annualCostMinor ? s : min,
+      );
       for (const sub of group) {
         if (sub._id.toString() !== cheapest._id.toString()) {
           redundantIds.add(sub._id.toString());

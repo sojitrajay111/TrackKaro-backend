@@ -52,7 +52,12 @@ describe('BudgetsService.checkThreshold', () => {
   });
 
   /** Saves an expense dated today (or `date`), then checks the budget, as TransactionsService does. */
-  const spend = async (userId: string, category: string, amountMinor: number, date = localDateKey()) => {
+  const spend = async (
+    userId: string,
+    category: string,
+    amountMinor: number,
+    date = localDateKey(),
+  ) => {
     await transactionModel.create({
       userId: new Types.ObjectId(userId),
       title: 'Expense',

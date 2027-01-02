@@ -289,9 +289,9 @@ describe('TransactionsService', () => {
 
     it('requires a user id', async () => {
       const { service } = build();
-      await expect(
-        service.update('', new Types.ObjectId().toString(), {}),
-      ).rejects.toBeInstanceOf(UnauthorizedException);
+      await expect(service.update('', new Types.ObjectId().toString(), {})).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
     });
   });
 

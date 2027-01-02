@@ -32,9 +32,7 @@ describe('GroupsService — the creator is "You" only to themselves', () => {
   });
 
   const user = async (name: string) =>
-    (
-      await users.create({ email: `u${++n}@example.com`, passwordHash: 'x', name })
-    )._id.toString();
+    (await users.create({ email: `u${++n}@example.com`, passwordHash: 'x', name }))._id.toString();
 
   /** Nisha creates a group with Rahul, who joins. She pays ₹600, split equally. */
   async function party(creatorName = 'Nisha', others: string[] = []) {

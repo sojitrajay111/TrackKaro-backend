@@ -108,7 +108,9 @@ describe('CuelinksDealsProvider', () => {
 
   it('unwrapCuelinksUrl returns the store link inside a redirect and leaves others alone', () => {
     expect(
-      unwrapCuelinksUrl('https://linksredirect.com/?cid=1&url=https%3A%2F%2Fwww.amazon.in%2Fdp%2FX'),
+      unwrapCuelinksUrl(
+        'https://linksredirect.com/?cid=1&url=https%3A%2F%2Fwww.amazon.in%2Fdp%2FX',
+      ),
     ).toBe('https://www.amazon.in/dp/X');
     expect(unwrapCuelinksUrl('https://www.amazon.in/dp/X')).toBe('https://www.amazon.in/dp/X');
     expect(unwrapCuelinksUrl('not a url')).toBe('not a url');

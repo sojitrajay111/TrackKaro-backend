@@ -180,10 +180,7 @@ describe('TasksService', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(theirs.title).toBe('Theirs');
       expect(theirs.status).toBe('todo');
-      for (const [filter] of [
-        ...model.findOne.mock.calls,
-        ...model.findOneAndUpdate.mock.calls,
-      ]) {
+      for (const [filter] of [...model.findOne.mock.calls, ...model.findOneAndUpdate.mock.calls]) {
         expect(String(filter.userId)).toBe(USER_A);
       }
     });

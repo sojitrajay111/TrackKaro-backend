@@ -13,10 +13,7 @@ import { DealsService } from '@/modules/deals/deals.service';
 import { DealAlert, DealAlertDocument } from '@/modules/deals/schemas/deal-alert.schema';
 import { DealClick, DealClickDocument } from '@/modules/deals/schemas/deal-click.schema';
 import { GroupsService } from '@/modules/groups/groups.service';
-import {
-  ExpenseGroup,
-  ExpenseGroupDocument,
-} from '@/modules/groups/schemas/expense-group.schema';
+import { ExpenseGroup, ExpenseGroupDocument } from '@/modules/groups/schemas/expense-group.schema';
 import { KhataService } from '@/modules/khata/khata.service';
 import { NotificationsService } from '@/modules/notifications/notifications.service';
 import { RemindersService } from '@/modules/reminders/reminders.service';

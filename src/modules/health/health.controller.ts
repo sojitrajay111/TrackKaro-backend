@@ -25,7 +25,11 @@ export class HealthController {
     // 1 = connected. Anything else means the API is up but can't serve data, so monitors should
     // see a failure (503) rather than a healthy 200.
     const database = this.connection.readyState === 1 ? 'ok' : 'down';
-    const body = { status: database === 'ok' ? 'ok' : 'degraded', database, timestamp: new Date().toISOString() };
+    const body = {
+      status: database === 'ok' ? 'ok' : 'degraded',
+      database,
+      timestamp: new Date().toISOString(),
+    };
     if (database !== 'ok') throw new ServiceUnavailableException(body);
     return body;
   }

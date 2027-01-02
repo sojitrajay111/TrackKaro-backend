@@ -23,8 +23,11 @@ describe('transaction scope validation', () => {
     expect(await badFields(CreateTransactionDto, { ...base, scope })).toEqual([]);
   });
 
-  it.each(['personal', 'Other', ''])('rejects "%s" instead of failing in the database', async (scope) => {
-    expect(await badFields(CreateTransactionDto, { ...base, scope })).toEqual(['scope']);
-    expect(await badFields(UpdateTransactionDto, { scope })).toEqual(['scope']);
-  });
+  it.each(['personal', 'Other', ''])(
+    'rejects "%s" instead of failing in the database',
+    async (scope) => {
+      expect(await badFields(CreateTransactionDto, { ...base, scope })).toEqual(['scope']);
+      expect(await badFields(UpdateTransactionDto, { scope })).toEqual(['scope']);
+    },
+  );
 });

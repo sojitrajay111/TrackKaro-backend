@@ -67,7 +67,11 @@ export class TasksService {
       else $set[key] = value;
     }
     const doc = await this.taskModel
-      .findOneAndUpdate({ _id: id, userId }, { $set, ...(Object.keys($unset).length ? { $unset } : {}) }, { new: true })
+      .findOneAndUpdate(
+        { _id: id, userId },
+        { $set, ...(Object.keys($unset).length ? { $unset } : {}) },
+        { new: true },
+      )
       .exec();
     if (!doc) throw new NotFoundException('Task not found');
     return this.toPublic(doc);
