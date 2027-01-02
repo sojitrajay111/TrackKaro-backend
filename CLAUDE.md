@@ -58,7 +58,7 @@ Modules: `auth`, `users`, `account` (`DELETE /account/data` wipes the data; `DEL
 
 ### Admin (`src/modules/admin/`)
 
-`GET /admin/overview` and `GET /admin/users` are behind `AdminGuard`: the account's email must be in `ADMIN_EMAILS` **and** it must have used the emailed password-reset code once (`User.emailProvenAt`), because sign-up doesn't verify emails. These are the only routes that read across users. They return profile basics and head counts, never amounts, titles, contacts or phone numbers; keep it that way, since users are promised their money is private. "Last active" comes from the newest refresh token, so it only reaches back 30 days. This repo is public: never put an admin's email in it.
+`GET /admin/overview` and `GET /admin/users` are behind `AdminGuard`: the account must have `User.isAdmin`, which no request can set. Only `npm run seed:admin -- <email> "<name>"` (`src/scripts/seed-admin.ts`) does, against the database in `MONGO_URI`; it creates the account and prints its password once. These are the only routes that read across users. They return profile basics and head counts, never amounts, titles, contacts or phone numbers; keep it that way, since users are promised their money is private. "Last active" comes from the newest refresh token, so it only reaches back 30 days. This repo is public: never put an admin's email in it.
 
 ### Assistant (`src/modules/assistant/`)
 

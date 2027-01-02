@@ -21,17 +21,15 @@ import { ExpenseGroup } from '@/modules/groups/schemas/expense-group.schema';
 import { KhataEntry } from '@/modules/khata/schemas/khata-entry.schema';
 import { Transaction } from '@/modules/transactions/schemas/transaction.schema';
 import { User } from '@/modules/users/schemas/user.schema';
+import { seedAdmin } from '@/scripts/seed-admin';
 import { AdminModule } from './admin.module';
 import { AdminService, periodStarts } from './admin.service';
-
-const OWNER = 'owner@example.com';
 
 describe('admin page', () => {
   let mongod: MongoMemoryServer;
   let app: INestApplication;
   let auth: AuthService;
   const before = { ...process.env };
-  const sendOtp = jest.fn().mockResolvedValue(undefined);
 
   const model = <T>(name: string) => app.get<Model<T>>(getModelToken(name), { strict: false });
   const get = (path: string, token?: string) => {
@@ -42,7 +40,6 @@ describe('admin page', () => {
   beforeAll(async () => {
     process.env.JWT_ACCESS_SECRET = 'test-access-secret';
     process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
-    process.env.ADMIN_EMAILS = ` Owner@Example.com , second@example.com`;
     mongod = await MongoMemoryServer.create();
     const moduleRef = await Test.createTestingModule({
       imports: [
@@ -55,7 +52,7 @@ describe('admin page', () => {
       providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }],
     })
       .overrideProvider(MailService)
-      .useValue({ sendPasswordResetOtp: sendOtp })
+      .useValue({})
       .compile();
     app = moduleRef.createNestApplication();
     app.useGlobalPipes(
@@ -75,43 +72,61 @@ describe('admin page', () => {
   });
 
   describe('who gets in', () => {
-    let owner: string;
-    let other: string;
+    const register = (email: string) =>
+      auth.register({ email, password: 'password123', name: 'Someone' });
+    const seed = (email: string, promote?: boolean) =>
+      seedAdmin(model<User>(User.name), { email, name: 'Owner', promote });
 
-    beforeAll(async () => {
-      const reg = (email: string) =>
-        auth.register({ email, password: 'password123', name: email.split('@')[0] });
-      owner = (await reg(OWNER)).accessToken;
-      other = (await reg('someone@example.com')).accessToken;
-    }, 30_000);
+    it.each(['/admin/overview', '/admin/users'])(
+      '%s refuses strangers and normal users',
+      async (path) => {
+        const { accessToken } = await register(`user${path.length}@example.com`);
+        await get(path).expect(401);
+        await get(path, 'not-a-token').expect(401);
+        await get(path, accessToken).expect(403);
+      },
+      30_000,
+    );
 
-    it.each(['/admin/overview', '/admin/users'])('%s refuses strangers and users', async (path) => {
-      await get(path).expect(401);
-      await get(path, 'not-a-token').expect(401);
-      const res = await get(path, other).expect(403);
-      expect(JSON.stringify(res.body)).not.toContain('ADMIN_EMAIL_UNPROVEN');
-    });
-
-    it('refuses the admin email until its inbox is proven, then lets it in', async () => {
-      // Anyone could have signed up with this address, so it isn't enough on its own.
-      const res = await get('/admin/overview', owner).expect(403);
-      expect(JSON.stringify(res.body)).toContain('ADMIN_EMAIL_UNPROVEN');
-
-      await auth.forgotPassword({ email: OWNER });
-      const otp = sendOtp.mock.calls.at(-1)[1] as string;
-      await auth.resetPassword({ email: OWNER, otp, newPassword: 'newpass123' });
-      const { accessToken } = await auth.login({ email: OWNER, password: 'newpass123' });
+    it('lets in the seeded admin, until the mark is removed', async () => {
+      const seeded = await seed(' Owner@Example.com ');
+      if (seeded.status !== 'created') throw new Error(seeded.status);
+      const { accessToken, user } = await auth.login({
+        email: 'owner@example.com',
+        password: seeded.password,
+      });
+      expect(user).not.toHaveProperty('passwordHash');
       await get('/admin/overview', accessToken).expect(200);
       await get('/admin/users', accessToken).expect(200);
       await get('/admin/users?limit=5000', accessToken).expect(400);
       await get('/admin/users?search[$ne]=x', accessToken).expect(400);
+      await expect(seed('owner@example.com')).resolves.toEqual({ status: 'already-admin' });
 
-      // Proving an inbox makes nobody else an admin.
-      await model<User>(User.name).updateOne(
-        { email: 'someone@example.com' },
-        { emailProvenAt: new Date() },
-      );
-      await get('/admin/overview', other).expect(403);
+      await model<User>(User.name).updateOne({ email: 'owner@example.com' }, { isAdmin: false });
+      await get('/admin/overview', accessToken).expect(403);
+    }, 30_000);
+
+    it('nobody can make themselves admin through the API', async () => {
+      const { accessToken } = await register('sneaky@example.com');
+      const http = request(app.getHttpServer());
+      await http
+        .patch('/users/me')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ name: 'Sneaky', isAdmin: true })
+        .expect(400);
+      await http
+        .post('/auth/register')
+        .send({ email: 'x@example.com', password: 'password123', name: 'X', isAdmin: true })
+        .expect(400);
+      await get('/admin/overview', accessToken).expect(403);
+    }, 30_000);
+
+    it('never takes over an existing account unless told to', async () => {
+      const { accessToken } = await register('taken@example.com');
+      await expect(seed('taken@example.com')).resolves.toEqual({ status: 'exists' });
+      await get('/admin/overview', accessToken).expect(403);
+      await expect(seed('taken@example.com', true)).resolves.toEqual({ status: 'promoted' });
+      await get('/admin/overview', accessToken).expect(200);
     }, 30_000);
   });
 

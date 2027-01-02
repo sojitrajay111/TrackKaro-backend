@@ -25,9 +25,9 @@ export class User {
   @Prop({ enum: ['male', 'female', 'other', 'unspecified'], default: 'unspecified' })
   gender?: 'male' | 'female' | 'other' | 'unspecified';
 
-  /** When this person last used a code emailed to them, which proves the inbox is theirs. */
+  /** May open the admin page. Set only by `npm run seed:admin`; never accept it from a request. */
   @Prop()
-  emailProvenAt?: Date;
+  isAdmin?: boolean;
 
   /** FCM registration tokens, one per device that allowed notifications (newest last). */
   @Prop({

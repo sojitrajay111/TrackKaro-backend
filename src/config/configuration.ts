@@ -12,8 +12,6 @@ export interface AppConfig {
     refreshTtl: string;
   };
   corsOrigins: string[];
-  /** Accounts that may open the admin page, lowercase. Empty = nobody. */
-  adminEmails: string[];
   geminiApiKey: string;
   openaiApiKey: string;
   email: {
@@ -57,10 +55,6 @@ export default (): AppConfig => ({
   corsOrigins: (process.env.CORS_ORIGINS ?? '')
     .split(',')
     .map((origin) => origin.trim())
-    .filter(Boolean),
-  adminEmails: (process.env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((email) => email.trim().toLowerCase())
     .filter(Boolean),
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',
   openaiApiKey: process.env.OPENAI_API_KEY ?? '',
