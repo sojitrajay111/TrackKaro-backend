@@ -25,6 +25,10 @@ export class User {
   @Prop({ enum: ['male', 'female', 'other', 'unspecified'], default: 'unspecified' })
   gender?: 'male' | 'female' | 'other' | 'unspecified';
 
+  /** When this person last used a code emailed to them, which proves the inbox is theirs. */
+  @Prop()
+  emailProvenAt?: Date;
+
   /** FCM registration tokens, one per device that allowed notifications (newest last). */
   @Prop({
     type: [{ token: String, platform: String, updatedAt: Date, _id: false }],

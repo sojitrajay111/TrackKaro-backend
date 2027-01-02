@@ -38,7 +38,7 @@ npx ts-node -r tsconfig-paths/register dev-server-inmemory.ts
 
 Imports use the `@/` path alias for `src/` (mapped in `tsconfig.json` and in Jest's `moduleNameMapper`).
 
-**Test coverage:** unit specs exist for `auth`, `budgets`, `reminders`, `notifications` (push), `assistant` (service + `task-parser`), `groups` (debt simplification, split reconciliation, access control), most of `deals`, `transactions`, `khata`, `tasks`, `subscriptions`, `users` and `account`. They use in-memory fake models, so Mongoose-specific behaviour (e.g. `undefined` being dropped from an update; use `$unset`) isn't caught by them. `savings` has none, and `test/` holds only the e2e Jest config, with no `*.e2e-spec.ts` files.
+**Test coverage:** unit specs exist for `auth`, `budgets`, `reminders`, `notifications` (push), `assistant` (service + `task-parser`), `groups` (debt simplification, split reconciliation, access control), most of `deals`, `transactions`, `khata`, `tasks`, `subscriptions`, `users`, `account` and `admin`. They use in-memory fake models, so Mongoose-specific behaviour (e.g. `undefined` being dropped from an update; use `$unset`) isn't caught by them. `savings` has none, and `test/` holds only the e2e Jest config, with no `*.e2e-spec.ts` files.
 
 ---
 
@@ -54,7 +54,11 @@ NestJS 10 + Mongoose 8, one feature module per domain under `src/modules/`, wire
 
 Each `src/modules/<domain>/` follows the same layout: `<domain>.module.ts`, `<domain>.controller.ts`, `<domain>.service.ts`, `dto/*.dto.ts` (class-validator classes), `schemas/*.schema.ts` (Mongoose `@Schema()` classes). Larger domains (e.g. `groups/`) split service logic further into `services/`. Controllers stay thin — validation and auth are handled by DTOs/guards, and business logic lives in the service.
 
-Modules: `auth`, `users`, `account` (`DELETE /account/data` wipes the data; `DELETE /account` also deletes the user, after a password check), `transactions`, `khata`, `groups`, `budgets`, `reminders`, `subscriptions`, `deals`, `savings`, `tasks` (planner tasks with due date/time/priority), `assistant` (Gemini AI, with OpenAI tried first for chat when `OPENAI_API_KEY` is set), `notifications` (in-app plus FCM push via `firebase-admin`, optional `FIREBASE_*` env), `health`.
+Modules: `auth`, `users`, `account` (`DELETE /account/data` wipes the data; `DELETE /account` also deletes the user, after a password check), `transactions`, `khata`, `groups`, `budgets`, `reminders`, `subscriptions`, `deals`, `savings`, `tasks` (planner tasks with due date/time/priority), `assistant` (Gemini AI, with OpenAI tried first for chat when `OPENAI_API_KEY` is set), `notifications` (in-app plus FCM push via `firebase-admin`, optional `FIREBASE_*` env), `admin` (the owner's read-only page), `health`.
+
+### Admin (`src/modules/admin/`)
+
+`GET /admin/overview` and `GET /admin/users` are behind `AdminGuard`: the account's email must be in `ADMIN_EMAILS` **and** it must have used the emailed password-reset code once (`User.emailProvenAt`), because sign-up doesn't verify emails. These are the only routes that read across users. They return profile basics and head counts, never amounts, titles, contacts or phone numbers; keep it that way, since users are promised their money is private. "Last active" comes from the newest refresh token, so it only reaches back 30 days. This repo is public: never put an admin's email in it.
 
 ### Assistant (`src/modules/assistant/`)
 

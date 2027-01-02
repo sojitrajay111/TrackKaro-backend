@@ -38,6 +38,11 @@ class EnvironmentVariables {
   @IsString()
   CORS_ORIGINS = '';
 
+  /** Comma-separated emails that may open the admin page. Unset = nobody. */
+  @IsOptional()
+  @IsString()
+  ADMIN_EMAILS?: string;
+
   @IsOptional()
   @IsString()
   GEMINI_API_KEY?: string;

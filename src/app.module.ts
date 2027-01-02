@@ -13,6 +13,7 @@ import { AuthModule } from '@/modules/auth/auth.module';
 import { BudgetsModule } from '@/modules/budgets/budgets.module';
 import { HealthModule } from '@/modules/health/health.module';
 import { AccountModule } from '@/modules/account/account.module';
+import { AdminModule } from '@/modules/admin/admin.module';
 import { AssistantModule } from '@/modules/assistant/assistant.module';
 import { DealsModule } from '@/modules/deals/deals.module';
 import { GroupsModule } from '@/modules/groups/groups.module';
@@ -51,6 +52,7 @@ import { UsersModule } from '@/modules/users/users.module';
     DealsModule,
     AssistantModule,
     AccountModule,
+    AdminModule,
   ],
   providers: [
     {

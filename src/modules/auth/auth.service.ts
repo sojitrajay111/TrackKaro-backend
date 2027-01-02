@@ -229,6 +229,7 @@ export class AuthService {
     }
 
     user.passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
+    user.emailProvenAt = new Date();
     await user.save();
 
     // Resetting the password signs every device out — otherwise a stolen refresh token would
